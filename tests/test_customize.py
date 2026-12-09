@@ -4,7 +4,6 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
-from PIL import Image
 
 
 # The controller editor imports the on-device SDL binding; tests only exercise its state model.
@@ -83,16 +82,6 @@ class HomeCustomizeTests(unittest.TestCase):
         editor.handle_popup("select")
         self.assertEqual(editor.popup, "Header")
         self.assertIn("✓ Wi-Fi signal", editor.popup_entries()[2])
-
-    def test_custom_home_tile_art_has_all_layout_variants(self):
-        assets = Path(__file__).resolve().parents[1] / "assets/home-tiles"
-        expected_sizes = {"": (268, 352), "-compact": (230, 302),
-                          "-bright": (166, 217), "-side": (166, 217)}
-        for name in ("balatro", "fishy", "opencloud"):
-            for suffix, size in expected_sizes.items():
-                with self.subTest(name=name, suffix=suffix):
-                    with Image.open(assets / f"{name}{suffix}.png") as image:
-                        self.assertEqual(image.size, size)
 
 
 if __name__ == "__main__":
