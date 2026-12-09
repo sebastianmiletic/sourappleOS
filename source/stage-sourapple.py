@@ -16,6 +16,10 @@ theme.mkdir(parents=True, exist_ok=True)
 subprocess.run([sys.executable, str(source / "build-art.py"), str(theme),
                 "--wallpaper", str(project / "assets/moonrise.png")], check=True)
 (theme / "name.txt").write_text("sourappleOS\n")
+home_slide = theme / "home-slide"
+home_slide.mkdir(parents=True, exist_ok=True)
+for asset in (project / "assets/home-tiles").glob("*.png"):
+    copy2(asset, home_slide / asset.name)
 files = {
     "opt/muos/frontend/custom/libmugar-launch.so": source / "libmugar-launch.so",
     "opt/muos/script/mux/frontend.sh": source / "explorer/frontend.epic",
