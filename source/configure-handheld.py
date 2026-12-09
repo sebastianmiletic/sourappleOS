@@ -21,6 +21,11 @@ def update(path, content):
     candidate.replace(path)
 
 
+# muOS's DVD screensaver uses the theme's 640x480/image/screensaver.png asset.
+saver_type = Path("/opt/muos/config/settings/power/saver_type")
+if saver_type.is_file():
+    update(saver_type, "1\n")
+
 drastic = Path("/opt/muos/share/emulator/drastic-trngaje")
 layout = drastic / "resources/bg/640x480/layout.json"
 settings = drastic / "resources/settings.json"

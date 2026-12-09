@@ -15,14 +15,18 @@ TILES = ("Explore", "Favourites", "History", "Applications", "Search", "Balatro"
 ART = ("explore", "collection", "history", "apps", "search", "balatro", "terminal",
        "fishy", "chlamydia", "opencloud")
 VISIBLE = [index for index in range(len(TILES)) if index != 4]
-ICONS = ("Empty", "Clock", "Wi-Fi", "Battery icon", "Bluetooth", "Title",
-         "Battery percentage", "Apple logo", "Battery and percentage")
-DEFAULT_HEADER = [7, 1, 8]
+ICONS = ("Clear region", "Clock", "Wi-Fi signal", "Battery icon", "Bluetooth", "Title",
+         "Battery percentage", "SourApple logo", "Battery + percentage")
+DEFAULT_HEADER = [[7], [1], [8]]
+HEADER_KEYS = ("header-left", "header-center", "header-right")
 USER_ART = Path("/mnt/mmc/MUOS/wallpapers")
 STYLES = ("Classic", "Compact", "Bright neighbours", "Single card", "Compact bright")
-HEADER_ART = ("empty", "clock", "wifi", "battery", "bluetooth", "title", "battery", "apple", "battery")
-FONTS = ("Theme", "Bold", "Pixel")
-OPTIONS = ("Wallpaper", "Tile style", "Header font")
+HEADER_ART = ("empty", "clock", "wifi-3", "battery", "bluetooth", "title", "battery", "apple", "battery")
+FONTS = ("Theme", "Noto Sans", "Departure Mono", "Micro Knight", "Orbitron", "EB Garamond",
+         "Comic Relief", "Atkinson")
+FONT_SIZES = ("Theme default", "12 px", "14 px", "16 px", "18 px", "20 px", "22 px", "24 px", "28 px", "32 px")
+FONT_SIZE_VALUES = (0, 12, 14, 16, 18, 20, 22, 24, 28, 32)
+OPTIONS = ("Wallpaper", "Tile style", "Font style", "Font size")
 
 
 class Customize:
@@ -34,25 +38,39 @@ class Customize:
         self.popup = None
         self.choice = 0
         self.order = VISIBLE.copy()
-        self.header = [-1, -1, -1]
+        self.header = [group.copy() for group in DEFAULT_HEADER]
+        self.header_custom = False
         self.wallpapers = ["-", *sorted(p.name for p in (HOME / "wallpapers").glob("wall-*.png"))]
         self.wall = "-"
-        self.style = self.font = 0
+        self.style = self.font = self.font_size = 0
         self.message = ""
         self.capacity = gfx.battery()
         try:
-            fields = dict(line.split(maxsplit=1) for line in (HOME / "layout.txt").read_text().splitlines())
+            fields = {}
+            for line in (HOME / "layout.txt").read_text().splitlines():
+                key, _, value = line.partition(" ")
+                fields[key] = value.strip()
             order = [idx for idx in dict.fromkeys(map(int, fields["order"].split())) if idx in VISIBLE]
             if order:
                 self.order = order
                 if int(fields.get("version", "1")) < 2 and VISIBLE[-1] not in self.order:
                     self.order.append(VISIBLE[-1])
-            header = list(map(int, fields["header"].split()))
-            if len(header) == 3 and all(0 <= item < len(ICONS) for item in header):
-                self.header = header
+            if "header" in fields:  # Read existing three-icon layouts without losing their choices.
+                legacy = list(map(int, fields["header"].split()))
+                if len(legacy) == 3 and all(0 <= item < len(ICONS) for item in legacy):
+                    self.header = [[item] if item else [] for item in legacy]
+                    self.header_custom = True
+            for index, key in enumerate(HEADER_KEYS):
+                if key in fields:
+                    values = [] if fields[key] in ("", "-") else list(map(int, fields[key].split()))
+                    self.header[index] = [item for item in dict.fromkeys(values) if 1 <= item < len(ICONS)][:4]
+                    self.header_custom = True
             self.wall = fields["wall"] if fields["wall"] in self.wallpapers else "-"
-            self.style = int(fields["style"]) % len(STYLES)
-            self.font = int(fields["font"]) % len(FONTS)
+            self.style = int(fields.get("style", "0")) % len(STYLES)
+            self.font = int(fields.get("font", "0")) % len(FONTS)
+            self.font_size = int(fields.get("font_size", "0"))
+            if self.font_size not in FONT_SIZE_VALUES:
+                self.font_size = 0
         except (OSError, KeyError, ValueError):
             pass
 
@@ -62,9 +80,10 @@ class Customize:
     def save(self):
         temporary = HOME / "layout.txt.new"
         payload = (
-            "version 2\norder " + " ".join(map(str, self.order)) + "\n"
-            + f"wall {self.wall}\nstyle {self.style}\nfont {self.font}\n"
-            + "header " + " ".join(map(str, self.header)) + "\n"
+            "version 3\norder " + " ".join(map(str, self.order)) + "\n"
+            + f"wall {self.wall}\nstyle {self.style}\nfont {self.font}\nfont_size {self.font_size}\n"
+            + "".join(f"{key} {' '.join(map(str, group)) if group else '-'}\n"
+                     for key, group in zip(HEADER_KEYS, self.header))
         )
         try:
             with temporary.open("w") as file:
@@ -78,33 +97,45 @@ class Customize:
             return False
 
     def header_values(self):
-        return self.header if self.header[0] >= 0 else DEFAULT_HEADER
+        return self.header if self.header_custom else DEFAULT_HEADER
 
     def set_icon(self, icon):
-        header = list(self.header_values())
-        slot, previous = self.header_slot, header[self.header_slot]
-        for index, value in enumerate(header):
-            if index != slot and icon and value == icon:
-                header[index] = previous
-        header[slot] = icon
-        if 8 in header:
-            for index, value in enumerate(header):
-                if value in (3, 6):
-                    if slot == index:
-                        header[header.index(8)] = 0
-                    else:
-                        header[index] = 0
-        self.header = header
+        self.header = [group.copy() for group in self.header_values()]
+        self.header_custom = True
+        group = self.header[self.header_slot]
+        self.message = ""
+        if icon == 0:
+            group.clear()
+            return
+        if icon in group:
+            group.remove(icon)
+            return
+        if len(group) >= 4:
+            self.message = "A region can show up to four items"
+            return
+        for other in self.header:
+            if icon in other:
+                other.remove(icon)
+            if icon == 8:
+                other[:] = [item for item in other if item not in (3, 6)]
+            elif icon in (3, 6):
+                other[:] = [item for item in other if item != 8]
+        group.append(icon)
 
     def popup_entries(self):
         if self.popup == "Header":
-            return ICONS
+            chosen = self.header_values()[self.header_slot]
+            return tuple(("✓ " if icon in chosen else "  ") + name for icon, name in enumerate(ICONS))
         if self.popup == "Tiles":
             return tuple(f"{TILES[i]}     {'Shown' if i in self.order else 'Hidden'}" for i in VISIBLE)
         if self.popup == OPTIONS[0]:
-            return tuple("Theme default" if w == "-" else Path(w).stem.removeprefix("wall-").split("-", 1)[-1]
+            return tuple("Theme default" if w == "-" else Path(w).stem.removeprefix("wall-").replace("-", " · ", 1)
                          for w in self.wallpapers)
-        return STYLES if self.popup == OPTIONS[1] else FONTS
+        if self.popup == OPTIONS[1]:
+            return STYLES
+        if self.popup == OPTIONS[2]:
+            return FONTS
+        return FONT_SIZES
 
     def import_wallpapers(self):
         """Normalize user images to the size the native Home viewer accepts."""
@@ -148,6 +179,7 @@ class Customize:
             return
         if self.popup == "Header":
             self.set_icon(self.choice)
+            return  # A toggles several items; B closes the picker.
         elif self.popup == "Tiles":
             item = VISIBLE[self.choice]
             if item not in self.order:
@@ -160,8 +192,10 @@ class Customize:
             self.wall = self.wallpapers[self.choice]
         elif self.popup == OPTIONS[1]:
             self.style = self.choice
-        else:
+        elif self.popup == OPTIONS[2]:
             self.font = self.choice
+        else:
+            self.font_size = FONT_SIZE_VALUES[self.choice]
         self.popup = None
 
     def handle(self, key):
@@ -195,10 +229,10 @@ class Customize:
                 self.tile = target
         if key == "select":
             if self.row == 0:
-                self.popup, self.choice = "Header", self.header_values()[self.header_slot]
+                self.popup, self.choice = "Header", 0
             elif self.row == 2:
                 self.popup = OPTIONS[self.option]
-                self.choice = (self.wallpapers.index(self.wall), self.style, self.font)[self.option]
+                self.choice = (self.wallpapers.index(self.wall), self.style, self.font, FONT_SIZE_VALUES.index(self.font_size))[self.option]
             else:
                 self.grabbed_order = self.order.copy() if self.grabbed_order is None else None
         return True
@@ -209,17 +243,21 @@ class Customize:
         screen.box(0, 0, 640, 480, (35, 35, 35))
         if wallpaper != "-":
             screen.image(HOME / "wallpapers" / wallpaper, 0, 0, 640, 480)
-        for index, value in enumerate(self.header_values()):
-            if self.popup == "Header" and index == self.header_slot:
-                value = self.choice
-            x = (15, 244, 475)[index]
-            if self.row == 0 and index == self.header_slot:
-                screen.box(x - 4, 5, 152, 42, (105, 192, 227), frame=True)
-            self.draw_icon(value, x + 4, 11)
-            label = {0: "Add icon", 1: time.strftime("%I:%M %p").lstrip("0"),
-                     5: "sourappleOS", 6: f"{self.capacity or 0}%", 8: f"{self.capacity or 0}%"}.get(value, "")
-            if label:
-                screen.text(label, x + 40, 14, 17)
+        for region, values in enumerate(self.header_values()):
+            x = (15, 244, 475)[region]
+            if self.row == 0 and region == self.header_slot:
+                screen.box(x - 4, 5, 183, 42, (105, 192, 227), frame=True)
+            if not values:
+                self.draw_icon(0, x + 4, 11)
+                screen.text("Add items", x + 36, 14, 15)
+                continue
+            for item, value in enumerate(values[:4]):
+                icon_x = x + 4 + item * 34
+                self.draw_icon(value, icon_x, 11)
+                label = {1: time.strftime("%I:%M %p").lstrip("0"),
+                         5: "sourappleOS", 6: f"{self.capacity or 0}%", 8: f"{self.capacity or 0}%"}.get(value, "")
+                if label and item == len(values) - 1:
+                    screen.text(label, icon_x + 28, 15, 13, max_width=110)
         phase = time.monotonic() * 13
         for offset in ((0,) if self.style == 3 else (-1, 1, 0)):
             index = self.tile + offset
@@ -231,10 +269,10 @@ class Customize:
                 screen.image(HOME / f"{ART[self.order[index]]}{suffix}.png", x, 230 - height // 2,
                              width, height, angle=angle)
         for i, name in enumerate(OPTIONS):
-            x = 18 + i * 204
-            screen.box(x, 398, 196, 33, (50, 97, 120) if self.row == 2 and self.option == i else (39, 43, 51))
-            screen.text(name, x + 12, 404, 15)
-        instructions = "A Pick up    Up Header    Down Appearance    Y Hide or show"
+            x = 18 + i * 153
+            screen.box(x, 398, 145, 33, (50, 97, 120) if self.row == 2 and self.option == i else (39, 43, 51))
+            screen.text(name, x + 8, 404, 13, max_width=132)
+        instructions = "A Move / toggle icons    Up Header    Down Appearance    Y Tiles"
         if self.grabbed_order is not None:
             instructions = "D-pad Move    A Place    B Undo move"
         screen.text(self.message or instructions, 19, 439, 15)

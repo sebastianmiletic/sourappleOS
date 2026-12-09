@@ -56,6 +56,16 @@ for name in ("home", "settings", "clock", "title", "empty", "play"):
         pen.polygon([(11,6),(26,16),(11,26)], fill=palette)
     image.save(icons / (name+".png"))
 
+# A compact, legible four-state signal indicator for the customizable Home header.
+for bars in range(4):
+    image = Image.new("RGBA", (32, 32))
+    pen = ImageDraw.Draw(image)
+    for index, height in enumerate((6, 11, 17, 24)):
+        x = 3 + index * 7
+        tint = palette if index < bars else "#535967"
+        pen.rounded_rectangle((x, 29-height, x+4, 29), radius=1, fill=tint)
+    image.save(icons / f"wifi-{bars}.png")
+
 presets = {
     "Ink": ("#11141d", "#11141d"), "Slate": ("#292d38", "#292d38"),
     "Plum": ("#31273e", "#31273e"), "Pine": ("#18322f", "#18322f"),
@@ -69,7 +79,52 @@ for name, (top, bottom) in presets.items():
     group = "Solid" if top == bottom else "Gradient"
     gradient = ImageOps.colorize(Image.linear_gradient("L"), top, bottom)
     gradient.resize((640, 480)).save(walls / f"wall-{group}-{name}.png", optimize=True)
+
+# Original game-night palettes and oversized card shapes, rather than copied game artwork.
+for title, colors in (("Neon Table", ("#10101d", "#172e27", "#8d5a24")),
+                      ("Lucky Streak", ("#171322", "#33452a", "#6840a1"))):
+    image = ImageOps.colorize(Image.linear_gradient("L"), colors[0], colors[1]).resize((640, 480)).convert("RGBA")
+    draw = ImageDraw.Draw(image, "RGBA")
+    for i, color in enumerate(("#e8486a", "#f6cb62", "#53d3a4", "#9e77ff", colors[2])):
+        x, y = 60 + i * 108, 66 + (i % 2) * 98
+        draw.rounded_rectangle((x, y, x+165, y+238), radius=16, fill=(13, 15, 23, 130), outline=color, width=5)
+        draw.ellipse((x+58, y+74, x+108, y+124), fill=color)
+        draw.polygon(((x+83, y+130), (x+106, y+160), (x+83, y+190), (x+60, y+160)), fill=color)
+    image.convert("RGB").save(walls / f"wall-Balatro-{title.replace(' ', '-')}.png", optimize=True)
+
+# 80s-inspired sunset and horizon grid.
+retro = ImageOps.colorize(Image.linear_gradient("L"), "#20183d", "#ed7448").resize((640, 480)).convert("RGB")
+draw = ImageDraw.Draw(retro)
+draw.ellipse((220, 112, 420, 312), fill="#ffcf70")
+for y in range(220, 310, 18):
+    draw.rectangle((220, y, 420, y+7), fill="#49304e")
+for y in range(310, 480, 22):
+    draw.line((0, y, 640, y), fill="#f38caa", width=2)
+for x in range(-600, 1300, 72):
+    draw.line((320, 304, x, 480), fill="#f38caa", width=2)
+retro.save(walls / "wall-Retro-Sunset-Grid.png", optimize=True)
+
+# Low-resolution scenes enlarged with nearest-neighbour scaling for crisp pixels.
+for title, sky, ground in (("Starfield", "#11192d", "#313858"), ("Mountain", "#24405c", "#243b35")):
+    image = Image.new("RGB", (160, 120), sky)
+    draw = ImageDraw.Draw(image)
+    if title == "Starfield":
+        for x, y, size in ((12,12,2),(37,28,1),(75,13,2),(113,31,1),(145,18,2),(54,67,1),(128,78,1)):
+            draw.rectangle((x,y,x+size,y+size), fill="#f5e8bf")
+        draw.ellipse((100, 28, 121, 49), fill="#f2c9bb")
+        draw.rectangle((100, 35, 121, 40), fill=sky)
+    else:
+        draw.rectangle((0, 73, 160, 120), fill=ground)
+        draw.polygon(((0,84),(35,43),(66,82),(102,31),(160,88),(160,120),(0,120)), fill="#526878")
+        draw.polygon(((0,95),(50,59),(92,96),(130,57),(160,88),(160,120),(0,120)), fill=ground)
+    image.resize((640,480), Image.Resampling.NEAREST).save(walls / f"wall-Pixel-{title}.png", optimize=True)
+
 if args.wallpaper:
     with Image.open(args.wallpaper) as photo:
         fitted = ImageOps.fit(photo.convert("RGB"), (640, 480), Image.Resampling.LANCZOS)
         fitted.save(walls / "wall-Image-Moonrise.png", optimize=True)
+
+# The built-in DVD screensaver bounces this logo; users can still choose any other muOS saver.
+screensaver = theme / "640x480/image/screensaver.png"
+screensaver.parent.mkdir(parents=True, exist_ok=True)
+boot.save(screensaver, optimize=True)

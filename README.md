@@ -21,7 +21,7 @@ python3 /mnt/mmc/MUOS/theme/mugar/explorer/balatro/install-menu.py
 
 - Home twice opens Quick controls. L1 and R1 switch tabs. Left and Right adjust volume, brightness, or the local track. Put music in `MUSIC/` on the SD card.
 - While browsing consoles or games, Y opens or closes Search. Start opens the keyboard and switches back to the results when the keyboard is open.
-- Use the paintbrush to edit Home. A picks up or places a tile and Left or Right moves it. Up selects the header, where A opens a slot's icon choices. Down reaches Wallpaper, Tile style and Header font. Y opens tile visibility. Start saves and B backs out. To add personal wallpaper images, place PNG, JPEG, or WebP files in `MUOS/wallpapers` and press X in the wallpaper picker.
+- Use the paintbrush to edit Home. A picks up or places a tile and Left or Right moves it. Up selects the left, middle or right header region; A toggles icons there and B closes the multi-select list. Each region can show up to four different items, including live Wi-Fi signal bars. Down reaches Wallpaper, Tile style, Font style and Font size. The wallpaper pack includes original Balatro-inspired card palettes, retro grids, pixel-art scenes and regular gradients. Y opens tile visibility. Start saves. To add personal PNG, JPEG or WebP wallpapers, place them in `MUOS/wallpapers` and press X in the wallpaper picker.
 - In the Mustard Terminal Codex console, Select shows the keyboard and Start submits the line. `/tui` opens the full-screen Codex interface and `/exit` returns to the shell. The handheld kernel lacks the namespace support required by Codex’s standard Linux sandbox. The dedicated launcher uses full filesystem access.
 - Wave Terminal is listed under Applications and includes an OpenSSH client. `wave connect user@host` opens an SSH session. The future VM connection can also use a `wave-vm` alias in `/mnt/mmc/MUOS/development/wave-terminal/ssh.conf`.
 
@@ -40,9 +40,11 @@ Build the launcher at the MustardOS revision listed above using `source/build-la
 
 ## Current build notes
 
-The supplied Apple artwork is in `assets/sourapple.jpg`. Home shows the pixel logo and the bootloader uses the matching full-screen artwork.
+The supplied Apple artwork is in `assets/sourapple.jpg`. Home shows the pixel logo and the bootloader uses the matching full-screen artwork. The update includes it as the 640×480 DVD screensaver image and selects the DVD saver while keeping a backup of the previous power setting.
 
 OpenCloud for muOS 0.1.1 is bundled as a package and launches from its Home tile. Saved account activity uses OpenCloud’s own device sign-in. The restore script uses the device's FFmpeg for streaming. GitHub is the official CLI in a terminal launcher and needs its own sign-in. YouTube searches public videos and hands supported streams to the built-in player.
+
+The Sharky Pro display demo uses a decorative Bruce-style menu. Only the highlighted menu item changes; selecting it launches no features or tools. Its UI attribution and AGPL-3.0 license are included alongside the source. The power button is handled by muOS's separate hotkey service, so this theme update does not alter its short-press behavior or add a double-press screensaver shortcut; that needs a system-level change and on-device validation.
 
 The Balatro overlay includes the Quick controls and Game tabs, opened with two Home presses. The Mods screen stages changes and shows Restart Balatro when the selection changes. Steamodded and the ARM64 Lovely loader were tested in the actual PortMaster game. Compatibility fixes for the small-screen HUD apply when Balatro starts. The individual add-ons still have their own requirements.
 

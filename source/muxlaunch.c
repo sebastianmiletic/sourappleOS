@@ -4,6 +4,7 @@
 #include <sys/wait.h>
 #include "muxshare.h"
 #include <common/ui/orientation.h>
+#include <lvgl/src/extra/libs/tiny_ttf/lv_tiny_ttf.h>
 #include "ui/ui_muxlaunch.h"
 
 static mux_dialogue confirm_dlg;
@@ -823,8 +824,17 @@ static int home_last_tile = tile_explore;
 static unsigned home_matte = 0x232323;
 static unsigned home_style;
 static unsigned home_font;
+static unsigned home_font_size;
 static char home_wall[96];
-static int home_header[3] = {-1, -1, -1};
+static int home_header[3][9];
+static unsigned home_header_count[3];
+static int home_header_custom;
+static lv_obj_t *home_wifi_widget;
+static lv_timer_t *home_wifi_timer;
+static int home_wifi_current = -1;
+static lv_font_t *home_loaded_font;
+static void *home_font_data;
+static const lv_font_t *home_original_font;
 
 static lv_obj_t *home_brand_icon;
 static lv_timer_t *home_brand_timer;
@@ -841,7 +851,7 @@ static void home_brand_tick(lv_timer_t *timer) {
 }
 
 static void home_brand_start(void) {
-    if (home_header[0] >= 0 || config.visual.reduce_motion) return;
+    if (home_header_custom || config.visual.reduce_motion) return;
     home_brand_icon = lv_img_create(ui_pnl_wall);
     lv_obj_set_pos(home_brand_icon, 11, 8);
     lv_obj_set_style_bg_color(home_brand_icon, lv_color_hex(home_matte), 0);
@@ -857,11 +867,28 @@ static int home_index(int tile) {
     return -1;
 }
 
+static void home_header_read_slot(const int slot, char *values) {
+    home_header_count[slot] = 0;
+    char *save = NULL;
+    for (char *value = strtok_r(values, " \t\r\n", &save); value; value = strtok_r(NULL, " \t\r\n", &save)) {
+        char *end;
+        const long item = strtol(value, &end, 10);
+        if (end == value || *end || item < 1 || item > 8 || home_header_count[slot] >= 4) continue;
+        int duplicate = 0;
+        for (int region = 0; region < 3; ++region)
+            for (unsigned index = 0; index < home_header_count[region]; ++index)
+                if (home_header[region][index] == item) duplicate = 1;
+        if (!duplicate) home_header[slot][home_header_count[slot]++] = (int) item;
+    }
+}
+
 static void home_read_layout(void) {
     home_wall[0] = '\0';
     home_matte = 0x232323;
-    home_style = home_font = 0;
-    for (int i = 0; i < 3; ++i) home_header[i] = -1;
+    home_style = home_font = home_font_size = 0;
+    home_header_custom = 0;
+    memset(home_header, 0, sizeof(home_header));
+    memset(home_header_count, 0, sizeof(home_header_count));
     home_count = 0;
     for (size_t i = 0; i < A_SIZE(home_tiles); ++i) {
         if (home_tiles[i] != tile_search) home_order[home_count++] = (int) i;
@@ -892,7 +919,23 @@ static void home_read_layout(void) {
         } else if (sscanf(line, "color %x", &home_matte) == 1) {
         } else if (sscanf(line, "style %u", &home_style) == 1) {
         } else if (sscanf(line, "font %u", &home_font) == 1) {
-        } else if (sscanf(line, "header %d %d %d", &home_header[0], &home_header[1], &home_header[2]) == 3) {
+        } else if (sscanf(line, "font_size %u", &home_font_size) == 1) {
+        } else if (strncmp(line, "header-left ", 12) == 0) {
+            home_header_custom = 1;
+            home_header_read_slot(0, line + 12);
+        } else if (strncmp(line, "header-center ", 14) == 0) {
+            home_header_custom = 1;
+            home_header_read_slot(1, line + 14);
+        } else if (strncmp(line, "header-right ", 13) == 0) {
+            home_header_custom = 1;
+            home_header_read_slot(2, line + 13);
+        } else if (strncmp(line, "header ", 7) == 0) {
+            int legacy[3];
+            if (sscanf(line + 7, "%d %d %d", &legacy[0], &legacy[1], &legacy[2]) == 3) {
+                home_header_custom = 1;
+                for (int i = 0; i < 3; ++i)
+                    if (legacy[i] > 0 && legacy[i] < 9) home_header[i][home_header_count[i]++] = legacy[i];
+            }
         } else if (strncmp(line, "wall ", 5) == 0) {
             const size_t len = strcspn(line + 5, "\r\n");
             if (len < sizeof(home_wall) && !strchr(line + 5, '/') && !strncmp(line + 5, "wall-", 5)) {
@@ -907,61 +950,147 @@ static void home_read_layout(void) {
     }
 }
 
+static void home_wifi_refresh(lv_timer_t *timer __attribute__((unused))) {
+    if (!home_wifi_widget) return;
+    char state[32] = "";
+    int bars = 0;
+    if (status_read("/sys/class/net/wlan0/operstate", state, sizeof(state)) && strcmp(state, "up") == 0) {
+        FILE *file = fopen("/proc/net/wireless", "r");
+        double quality = -1;
+        char line[192];
+        if (file) {
+            while (fgets(line, sizeof(line), file)) {
+                if (!strstr(line, "wlan0:")) continue;
+                if (sscanf(line, " %*[^:] : %*x %lf", &quality) == 1) break;
+            }
+            fclose(file);
+        }
+        bars = quality < 0 ? 3 : quality >= 55 ? 3 : quality >= 30 ? 2 : quality > 0 ? 1 : 0;
+    }
+    if (bars == home_wifi_current) return;
+    home_wifi_current = bars;
+    char path[MAX_BUFFER_SIZE];
+    snprintf(path, sizeof(path), "M:%s/quick-icons/wifi-%d.png", theme_base, bars);
+    lv_img_set_src(home_wifi_widget, path);
+}
+
+static lv_obj_t *home_header_widget(lv_obj_t *slot, const int icon) {
+    extern lv_obj_t *ui_sta_capacity;
+    extern lv_obj_t *ui_sta_bluetooth;
+    lv_obj_t *widget = NULL;
+    switch (icon) {
+        case 1: widget = ui_lbl_datetime; break;
+        case 2:
+            home_wifi_widget = lv_img_create(slot);
+            lv_obj_set_size(home_wifi_widget, 30, 30);
+            return home_wifi_widget;
+        case 3: widget = ui_sta_capacity; break;
+        case 4: widget = ui_sta_bluetooth; break;
+        case 5: widget = ui_lbl_title; break;
+        case 6: widget = ui_lbl_battery_percent; break;
+        case 7: {
+            widget = lv_img_create(slot);
+            char path[MAX_BUFFER_SIZE];
+            snprintf(path, sizeof(path), "M:%s/wave-brand/wave-0.png", theme_base);
+            lv_img_set_src(widget, path);
+            return widget;
+        }
+        default: break;
+    }
+    if (widget) {
+        lv_obj_set_parent(widget, slot);
+        lv_obj_set_width(widget, LV_SIZE_CONTENT);
+        lv_obj_clear_flag(widget, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_FLOATING);
+        if (icon == 1 || icon == 5 || icon == 6) {
+            lv_obj_set_style_pad_all(widget, 0, 0);
+            lv_obj_set_style_text_align(widget, LV_TEXT_ALIGN_LEFT, 0);
+            lv_label_set_long_mode(widget, LV_LABEL_LONG_CLIP);
+        }
+    }
+    return widget;
+}
+
+static lv_font_t *home_font_load(const char *path, const unsigned size) {
+    FILE *file = fopen(path, "rb");
+    if (!file) return NULL;
+    if (fseek(file, 0, SEEK_END) != 0) { fclose(file); return NULL; }
+    const long length = ftell(file);
+    if (length <= 0 || length > 16 * 1024 * 1024 || fseek(file, 0, SEEK_SET) != 0) { fclose(file); return NULL; }
+    void *data = malloc((size_t) length);
+    if (!data || fread(data, 1, (size_t) length, file) != (size_t) length) {
+        free(data);
+        fclose(file);
+        return NULL;
+    }
+    fclose(file);
+    lv_font_t *font = lv_tiny_ttf_create_data_ex(data, (size_t) length, (lv_coord_t) size, 2048);
+    if (!font) { free(data); return NULL; }
+    home_font_data = data;
+    return font;
+}
+
 static void home_apply_header(void) {
-    const lv_font_t *font = lv_obj_get_style_text_font(ui_lbl_datetime, 0);
-    if (home_font == 1) font = font_style_variant(font, 1, 0);
-    if (home_font == 2) font = LV_FONT_DEFAULT;
+    extern lv_obj_t *ui_sta_capacity;
+    extern lv_obj_t *ui_sta_bluetooth;
+    home_original_font = lv_obj_get_style_text_font(ui_lbl_datetime, 0);
+    static const char *const font_paths[] = {
+        NULL,
+        "/opt/muos/share/font/internal/Noto Sans.ttf",
+        "/opt/muos/share/font/internal/Departure Mono.ttf",
+        "/opt/muos/share/font/internal/Micro Knight Plus.ttf",
+        "/opt/muos/share/font/internal/Orbitron.ttf",
+        "/opt/muos/share/font/internal/EB Garamond.ttf",
+        "/opt/muos/share/font/internal/Comic Relief.ttf",
+        "/opt/muos/share/font/internal/Atkinson Hyperlegible.ttf",
+    };
+    if (home_font < A_SIZE(font_paths) && font_paths[home_font]) {
+        const unsigned size = home_font_size ? home_font_size : (unsigned) get_font_size();
+        home_loaded_font = home_font_load(font_paths[home_font], size);
+        if (home_loaded_font) home_original_font = lv_obj_get_style_text_font(ui_lbl_datetime, 0);
+    } else if (home_font_size && home_font_size != (unsigned) get_font_size()) {
+        home_loaded_font = home_font_load(font_paths[1], home_font_size);
+    }
+    const lv_font_t *font = home_loaded_font ? home_loaded_font : home_original_font;
     if (font) {
         lv_obj_set_style_text_font(ui_lbl_datetime, font, 0);
         lv_obj_set_style_text_font(ui_lbl_battery_percent, font, 0);
         lv_obj_set_style_text_font(ui_lbl_title, font, 0);
     }
-    if (home_header[0] < 0) return;
-    extern lv_obj_t *ui_sta_capacity;
-    lv_obj_t *wave = lv_img_create(ui_pnl_header);
-    char wave_path[MAX_BUFFER_SIZE];
-    snprintf(wave_path, sizeof(wave_path), "M:%s/wave-brand/wave-0.png", theme_base);
-    lv_img_set_src(wave, wave_path);
-    lv_obj_add_flag(wave, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_t *battery = lv_obj_create(ui_pnl_header);
-    lv_obj_remove_style_all(battery);
-    lv_obj_set_flex_flow(battery, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(battery, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(battery, 5, 0);
-    lv_obj_set_height(battery, LV_SIZE_CONTENT);
-    lv_obj_add_flag(battery, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_t *const widgets[] = {NULL, ui_lbl_datetime, ui_sta_network, ui_sta_capacity,
-                                 ui_sta_bluetooth, ui_lbl_title, ui_lbl_battery_percent, wave, battery};
-    const lv_align_t anchors[] = {LV_ALIGN_LEFT_MID, LV_ALIGN_CENTER, LV_ALIGN_RIGHT_MID};
-    const int margin[] = {14, 0, -14};
+    if (!home_header_custom) return;
     lv_obj_add_flag(ui_con_glyphs, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(ui_lbl_datetime, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(ui_lbl_title, LV_OBJ_FLAG_HIDDEN);
-    for (size_t i = 0; i < A_SIZE(anchors); ++i) {
-        const int selected = home_header[i];
-        if (selected <= 0 || selected >= (int) A_SIZE(widgets)) continue;
-        lv_obj_t *widget = widgets[selected];
-        if (selected == 8) {
-            lv_obj_set_parent(ui_lbl_battery_percent, battery);
-            lv_obj_set_parent(ui_sta_capacity, battery);
-            lv_obj_clear_flag(ui_lbl_battery_percent, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_FLOATING);
-            lv_obj_clear_flag(ui_sta_capacity, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_FLOATING);
-        }
+    lv_obj_add_flag(ui_lbl_battery_percent, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(ui_sta_capacity, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(ui_sta_bluetooth, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(ui_sta_network, LV_OBJ_FLAG_HIDDEN);
+    const lv_align_t anchors[] = {LV_ALIGN_LEFT_MID, LV_ALIGN_CENTER, LV_ALIGN_RIGHT_MID};
+    const int margin[] = {14, 0, -14};
+    for (int region = 0; region < 3; ++region) {
         lv_obj_t *slot = lv_obj_create(ui_pnl_header);
         lv_obj_remove_style_all(slot);
         lv_obj_clear_flag(slot, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_flag(slot, LV_OBJ_FLAG_FLOATING);
         lv_obj_set_size(slot, 183, lv_obj_get_height(ui_pnl_header));
-        lv_obj_align(slot, anchors[i], margin[i], 0);
-        lv_obj_set_parent(widget, slot);
-        lv_obj_set_width(widget, LV_SIZE_CONTENT);
-        if (selected == 1 || selected == 5 || selected == 6) {
-            lv_obj_set_style_pad_all(widget, 0, 0);
-            lv_obj_set_style_text_align(widget, LV_TEXT_ALIGN_LEFT, 0);
-            lv_label_set_long_mode(widget, LV_LABEL_LONG_CLIP);
+        lv_obj_set_flex_flow(slot, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(slot, region == 0 ? LV_FLEX_ALIGN_START : region == 1 ? LV_FLEX_ALIGN_CENTER : LV_FLEX_ALIGN_END,
+                              LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_column(slot, 4, 0);
+        lv_obj_align(slot, anchors[region], margin[region], 0);
+        for (unsigned i = 0; i < home_header_count[region]; ++i) {
+            const int icon = home_header[region][i];
+            if (icon == 8) {
+                home_header_widget(slot, 3);
+                home_header_widget(slot, 6);
+            } else {
+                home_header_widget(slot, icon);
+            }
         }
-        lv_obj_align(widget, anchors[i], 0, 0);
-        lv_obj_clear_flag(widget, LV_OBJ_FLAG_HIDDEN);
+    }
+    home_wifi_current = -1;
+    if (home_wifi_widget) {
+        home_wifi_refresh(NULL);
+        home_wifi_timer = lv_timer_create(home_wifi_refresh, 1000, NULL);
     }
 }
 
@@ -1052,7 +1181,7 @@ static void home_wallpaper_set(void) {
         lv_obj_set_style_bg_opa(home_wallpaper, LV_OPA_COVER, 0);
     }
     lv_obj_align(home_wallpaper, LV_ALIGN_CENTER, 0, 0);
-    if (home_header[0] < 0) {
+    if (!home_header_custom) {
         home_bar_top = lv_img_create(ui_pnl_wall);
         snprintf(path, sizeof(path), "M:%s/home-slide/chrome/top.png", theme_base);
         lv_img_set_src(home_bar_top, path);
@@ -1307,6 +1436,20 @@ int muxlaunch_main(void) {
     if (home_brand_timer) {
         lv_timer_del(home_brand_timer);
         home_brand_timer = NULL;
+    }
+    if (home_wifi_timer) {
+        lv_timer_del(home_wifi_timer);
+        home_wifi_timer = NULL;
+    }
+    home_wifi_widget = NULL;
+    if (home_loaded_font) {
+        lv_obj_set_style_text_font(ui_lbl_datetime, home_original_font, 0);
+        lv_obj_set_style_text_font(ui_lbl_battery_percent, home_original_font, 0);
+        lv_obj_set_style_text_font(ui_lbl_title, home_original_font, 0);
+        lv_tiny_ttf_destroy(home_loaded_font);
+        home_loaded_font = NULL;
+        free(home_font_data);
+        home_font_data = NULL;
     }
     home_brand_icon = NULL;
     home_wallpaper = home_bar_top = home_bar_bottom = NULL;
