@@ -1,0 +1,51 @@
+"""Build the update payload against the existing muOS overlay."""
+
+from pathlib import Path
+from shutil import copy2
+import re
+import subprocess
+import sys
+
+from PIL import Image
+
+source = Path(__file__).resolve().parent
+project = source.parent
+stage = Path(sys.argv[1])
+theme = stage / "mnt/mmc/MUOS/theme/mugar"
+theme.mkdir(parents=True, exist_ok=True)
+subprocess.run([sys.executable, str(source / "build-art.py"), str(theme),
+                "--wallpaper", str(project / "assets/moonrise.png")], check=True)
+(theme / "name.txt").write_text("sourappleOS\n")
+files = {
+    "opt/muos/frontend/custom/libmugar-launch.so": source / "libmugar-launch.so",
+    "opt/muos/script/mux/frontend.sh": source / "explorer/frontend.epic",
+    "mnt/mmc/MUOS/logo/sourappleOS.png": project / "sourappleOS.png",
+    "mnt/mmc/MUOS/development/sourapple-configure.py": source / "configure-handheld.py",
+}
+for name in ("browse.py", "customize.py", "display.py", "sharky.py", "game-panel.py", "library.py"):
+    files[f"mnt/mmc/MUOS/theme/mugar/explorer/{name}"] = source / "explorer" / name
+for name in ("wave_menu.lua", "mods.py", "install-menu.py"):
+    files[f"mnt/mmc/MUOS/theme/mugar/explorer/balatro/{name}"] = source / "explorer/balatro" / name
+for target, original in files.items():
+    path = stage / target
+    path.parent.mkdir(parents=True, exist_ok=True)
+    copy2(original, path)
+    if target.endswith("/frontend.sh"):
+        path.chmod(0o755)
+blank = (source / "settings-base.ini").read_text()
+colors = {"BACKGROUND":"151924", "HEADER_BACKGROUND":"161a25", "FOOTER_BACKGROUND":"161a25",
+          "LIST_FOCUS_BACKGROUND":"343d54", "LIST_FOCUS_TEXT":"edf0f8", "LIST_FOCUS_INDICATOR":"69799e",
+          "LIST_FOCUS_GLYPH_RECOLOUR":"edf0f8", "HELP_BACKGROUND":"161a25",
+          "OSK_BACKGROUND":"181d29", "OSK_ITEM_BACKGROUND_FOCUS":"aeb9d3", "MSG_BACKGROUND":"161a25"}
+for key, color in colors.items():
+    blank = re.sub(rf"(?m)^{key}\s*=\s*[^\r\n]+", f"{key} = {color}", blank)
+for module in ("muxconfig", "muxsetting", "muxgeneral", "muxvisual", "muxhdmi", "muxnetprofile", "muxnetadv"):
+    out = theme / f"640x480/scheme/{module}.ini"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(blank)
+frame = Image.new("RGBA", (640,53))
+with Image.open(theme / "wave-brand/wave-7.png") as mark:
+    frame.alpha_composite(mark, (11,8))
+path = theme / "home-slide/chrome/top.png"
+path.parent.mkdir(parents=True, exist_ok=True)
+frame.save(path)

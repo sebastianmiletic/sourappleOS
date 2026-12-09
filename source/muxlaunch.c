@@ -1,0 +1,1316 @@
+#include <dlfcn.h>
+#include <linux/input.h>
+#include <sys/ioctl.h>
+#include <sys/wait.h>
+#include "muxshare.h"
+#include <common/ui/orientation.h>
+#include "ui/ui_muxlaunch.h"
+
+static mux_dialogue confirm_dlg;
+
+static mux_dialogue tour_dlg;
+static int pending_power_action = 0;
+static uint32_t arc_hold_started = 0;
+static int arc_hold_fired = 0;
+
+static void show_confirm_dialog(const char *title) {
+    lv_label_set_text(confirm_dlg.title_label, title);
+    dialogue_open(&confirm_dlg, &theme);
+}
+
+static void show_tour_offer(void) {
+    tour_dlg.active = 1;
+    dialogue_open(&tour_dlg, &theme);
+}
+
+static void answer_tour_offer(const int accepted) {
+    dialogue_dismiss(&tour_dlg);
+
+    if (accepted) {
+        orientation_accept();
+        orientation_introduce(mux_module, lang.muxlaunch.title, lang.muxlaunch.overview);
+        return;
+    }
+
+    orientation_decline();
+}
+
+#define LAUNCH(NAME, UDATA) 1,
+enum {
+    tile_explore, tile_favourites, tile_history, tile_apps,
+    tile_info, tile_settings, tile_restart, tile_shutdown,
+    tile_balatro, tile_terminal, tile_search, tile_fishy, tile_chlamydia, tile_opencloud, ui_count_dynamic,
+};
+
+static const char balatro_path[] = "/mnt/mmc/ROMS/Ports/Balatro.sh";
+static lv_obj_t *ui_pnl_balatro_launch, *ui_lbl_balatro_launch, *ui_ico_balatro_launch;
+static lv_obj_t *ui_pnl_terminal_launch, *ui_lbl_terminal_launch, *ui_ico_terminal_launch;
+static lv_obj_t *ui_pnl_search_launch, *ui_lbl_search_launch, *ui_ico_search_launch;
+static lv_obj_t *ui_pnl_fishy_launch, *ui_lbl_fishy_launch, *ui_ico_fishy_launch;
+static lv_obj_t *ui_pnl_chlamydia_launch, *ui_lbl_chlamydia_launch, *ui_ico_chlamydia_launch;
+static lv_obj_t *ui_pnl_opencloud_launch, *ui_lbl_opencloud_launch, *ui_ico_opencloud_launch;
+#undef LAUNCH
+
+static void list_nav_move(int steps, int direction);
+static void mugar_focus(int target);
+
+static void show_help(void) {
+    const struct help_msg help_messages[] = {
+#define LAUNCH(NAME, UDATA) {UDATA, lang.muxlaunch.help.NAME},
+        LAUNCH_ELEMENTS
+#undef LAUNCH
+        {"balatro", "Play Balatro for Game Boy Advance."},
+        {"terminal", "Open Mustard Terminal."},
+        {"search", "Search installed games and apps."},
+    };
+
+    gen_help(current_item_index, help_messages, A_SIZE(help_messages), ui_group, items);
+}
+
+static void init_navigation_group(void) {
+    static lv_obj_t *ui_objects[ui_count_dynamic];
+    static lv_obj_t *ui_objects_glyph[ui_count_dynamic];
+    static lv_obj_t *ui_objects_panel[ui_count_dynamic];
+
+    char *item_labels[] = {lang.muxlaunch.explore, lang.muxlaunch.collection, lang.muxlaunch.history,
+                           lang.muxlaunch.apps,    "Customize",       lang.muxlaunch.config,
+                           lang.muxlaunch.reboot,  lang.muxlaunch.shutdown, "Balatro", "Mustard Terminal", "Search", "Sharky Pro", "Chlamydia", "OpenCloud"};
+
+    char *item_labels_short[] = {lang.muxlaunch.abbr.explore, lang.muxlaunch.abbr.collection,
+                                 lang.muxlaunch.abbr.history, lang.muxlaunch.abbr.app,
+                                 "Customize",    lang.muxlaunch.abbr.config,
+                                 lang.muxlaunch.abbr.reboot,  lang.muxlaunch.abbr.shutdown, "Balatro", "Terminal", "Search", "Sharky Pro", "Chlamydia", "OpenCloud"};
+
+    char *glyph_names[] = {"explore", "collection", "history", "apps", "info", "config", "reboot", "shutdown", "balatro", "terminal", "search", "fishy", "chlamydia", "opencloud"};
+
+    reset_ui_groups();
+
+    if (theme.grid.enabled) {
+        list_nav_move(init_grid_static(ui_count_dynamic, item_labels, item_labels_short, glyph_names), +1);
+    } else {
+        INIT_STATIC_ITEM(-1, launch, explore, item_labels[0], glyph_names[0], 0);
+        INIT_STATIC_ITEM(-1, launch, collection, item_labels[1], glyph_names[1], 0);
+        INIT_STATIC_ITEM(-1, launch, history, item_labels[2], glyph_names[2], 0);
+        INIT_STATIC_ITEM(-1, launch, apps, item_labels[3], glyph_names[3], 0);
+        INIT_STATIC_ITEM(-1, launch, info, item_labels[4], glyph_names[4], 0);
+        INIT_STATIC_ITEM(-1, launch, config, item_labels[5], glyph_names[5], 0);
+        INIT_STATIC_ITEM(-1, launch, reboot, item_labels[6], glyph_names[6], 0);
+        INIT_STATIC_ITEM(-1, launch, shutdown, item_labels[7], glyph_names[7], 0);
+        INIT_STATIC_ITEM(-1, launch, balatro, item_labels[tile_balatro], glyph_names[tile_balatro], 0);
+        INIT_STATIC_ITEM(-1, launch, terminal, item_labels[tile_terminal], glyph_names[tile_terminal], 0);
+        INIT_STATIC_ITEM(-1, launch, search, item_labels[tile_search], glyph_names[tile_search], 0);
+        INIT_STATIC_ITEM(-1, launch, fishy, item_labels[tile_fishy], glyph_names[tile_fishy], 0);
+        INIT_STATIC_ITEM(-1, launch, chlamydia, item_labels[tile_chlamydia], glyph_names[tile_chlamydia], 0);
+
+        INIT_STATIC_ITEM(-1, launch, opencloud, item_labels[tile_opencloud], glyph_names[tile_opencloud], 0);
+
+        add_ui_groups(ui_objects, NULL, ui_objects_glyph, ui_objects_panel, 0);
+        list_nav_move(direct_to_previous(ui_objects, ui_count_dynamic, &nav_moved), +1);
+    }
+}
+
+static void list_nav_move(const int steps, const int direction) {
+    if (first_open) {
+        first_open = 0;
+    } else {
+        nav_unsuppress_shake();
+        play_sound(snd_navigate);
+    }
+
+    for (int step = 0; step < steps; ++step) {
+        if (!grid_mode_enabled) apply_text_long_dot(&theme, lv_group_get_focused(ui_group));
+
+        if (direction < 0) {
+            current_item_index = current_item_index == 0 ? ui_count_dynamic - 1 : current_item_index - 1;
+        } else {
+            current_item_index = current_item_index == ui_count_dynamic - 1 ? 0 : current_item_index + 1;
+        }
+
+        if (!is_carousel_grid_mode()) {
+            nav_move(ui_group, direction);
+            nav_move(ui_group_glyph, direction);
+            nav_move(ui_group_panel, direction);
+        }
+
+        if (grid_mode_enabled) update_grid(direction);
+    }
+
+    if (!grid_mode_enabled) {
+        update_scroll_position(
+            theme.mux.item.count, theme.mux.item.panel, ui_count_dynamic, current_item_index, ui_pnl_content
+        );
+        set_label_long_mode(&theme, lv_group_get_focused(ui_group), config.visual.name_scroll);
+    } else {
+        lv_label_set_text(ui_lbl_grid_current_item, items[current_item_index].name);
+    }
+
+    nav_moved = 1;
+}
+
+static void list_nav_prev(const int steps) {
+    list_nav_move(steps, -1);
+}
+
+static void list_nav_next(const int steps) {
+    list_nav_move(steps, +1);
+}
+
+#define HOME_DOUBLE_PRESS_MS 600
+
+static lv_obj_t *status_panel, *quick_backdrop;
+static lv_obj_t *quick_value[13];
+static lv_obj_t *quick_action_cards[5];
+static lv_obj_t *quick_sliders[2];
+static lv_obj_t *quick_gauges[8];
+static lv_obj_t *quick_pages[2], *quick_tabs[2], *quick_clock, *quick_battery, *quick_track;
+static int quick_tab;
+static char quick_text[13][96];
+static uint32_t quick_color[13];
+static int quick_selection;
+static pid_t quick_task;
+static lv_timer_t *status_timer;
+static lv_timer_t *home_tap_timer;
+static int home_event_fd = -1;
+static int home_button_down;
+static int home_button_combo;
+static unsigned status_frames;
+static unsigned long long cpu_prev_total;
+static unsigned long long cpu_prev_idle;
+
+static int status_read(const char *path, char *value, const size_t capacity) {
+    FILE *file = fopen(path, "r");
+    if (!file) return 0;
+    const int ok = fgets(value, (int) capacity, file) != NULL;
+    fclose(file);
+    if (ok) value[strcspn(value, "\r\n")] = '\0';
+    return ok;
+}
+
+static long status_number(const char *path) {
+    char value[48];
+    return status_read(path, value, sizeof(value)) ? strtol(value, NULL, 10) : -1;
+}
+
+static long status_temp(const char *name) {
+    char path[96];
+    char type[48];
+    for (int zone = 0; zone < 12; zone++) {
+        snprintf(path, sizeof(path), "/sys/class/thermal/thermal_zone%d/type", zone);
+        if (!status_read(path, type, sizeof(type)) || strcmp(type, name) != 0) continue;
+        snprintf(path, sizeof(path), "/sys/class/thermal/thermal_zone%d/temp", zone);
+        const long value = status_number(path);
+        if (value >= 0) return (value + 500) / 1000;
+    }
+    return -1;
+}
+
+static long status_cpu(void) {
+    char stats[256];
+    unsigned long long times[8];
+    if (!status_read("/proc/stat", stats, sizeof(stats)) ||
+        sscanf(stats, "cpu %llu %llu %llu %llu %llu %llu %llu %llu",
+               &times[0], &times[1], &times[2], &times[3], &times[4], &times[5], &times[6], &times[7]) != 8) return -1;
+    unsigned long long total = 0;
+    for (size_t i = 0; i < A_SIZE(times); i++) total += times[i];
+    const unsigned long long idle = times[3] + times[4];
+    const unsigned long long elapsed = total - cpu_prev_total;
+    const unsigned long long idle_delta = idle - cpu_prev_idle;
+    const long load = cpu_prev_total && elapsed && idle_delta <= elapsed ? (long) ((elapsed - idle_delta) * 100 / elapsed) : -1;
+    cpu_prev_total = total;
+    cpu_prev_idle = idle;
+    return load;
+}
+
+static void status_memory(char *value, const size_t capacity) {
+    FILE *file = fopen("/proc/meminfo", "r");
+    if (!file) return;
+    long total = 0, available = 0;
+    char line[128];
+    while (fgets(line, sizeof(line), file)) {
+        if (sscanf(line, "MemTotal: %ld", &total) == 1) continue;
+        if (sscanf(line, "MemAvailable: %ld", &available) == 1) break;
+    }
+    fclose(file);
+    if (total > 0 && available > 0) snprintf(value, capacity, "%ld / %ld MB", (total - available) / 1024, total / 1024);
+}
+
+static void status_draw(lv_event_t *event __attribute__((unused))) {
+    ++status_frames;
+}
+
+static void quick_value_set(int index, const char *text, uint32_t color) {
+    if (!quick_value[index]) return;
+    if (strcmp(quick_text[index], text)) {
+        snprintf(quick_text[index], sizeof(quick_text[index]), "%s", text);
+        lv_label_set_text(quick_value[index], quick_text[index]);
+    }
+    if (quick_color[index] != color) {
+        quick_color[index] = color;
+        lv_obj_set_style_text_color(quick_value[index], lv_color_hex(color), 0);
+    }
+}
+
+static void quick_numeric(int index, long n, const char *suffix, uint32_t color) {
+    char value[32] = "—";
+    if (n >= 0) snprintf(value, sizeof(value), "%ld%s", n, suffix);
+    quick_value_set(index, value, n < 0 ? 0x9caaba : color);
+}
+
+static uint32_t quick_load_color(long n) {
+    return n >= 85 ? 0xff888e : n >= 65 ? 0xffcf80 : 0x79e1ba;
+}
+
+static void status_refresh(lv_timer_t *timer) {
+    if (quick_task > 0 && waitpid(quick_task, NULL, WNOHANG) != 0) quick_task = 0;
+    char wifi[32] = "", bt[32] = "", ram[32] = "—", music[96] = "No tracks", gpu[36] = "—";
+    status_read("/sys/class/net/wlan0/operstate", wifi, sizeof(wifi));
+    status_read("/run/muos/bluetooth_state", bt, sizeof(bt));
+    status_read("/run/waveos-now-playing", music, sizeof(music));
+    const int online = !strcmp(wifi, "up"), bluetooth = !strcmp(bt, "ready");
+    const long battery = status_number("/sys/class/power_supply/axp2202-battery/capacity");
+    const long cpu = status_cpu(), gpu_hz = status_number("/sys/class/devfreq/gpu/cur_freq");
+    const long gpu_load = status_number("/sys/class/devfreq/gpu/load");
+    const long temp = status_temp("cpu_thermal_zone");
+    const long gpu_temp = status_temp("gpu_thermal_zone");
+    const long volume = status_number("/opt/muos/config/settings/general/volume");
+    const long brightness_raw = status_number("/opt/muos/config/settings/general/brightness");
+    const long brightness_max = status_number("/opt/muos/device/config/screen/bright");
+    const long brightness = brightness_raw >= 0 && brightness_max > 0 ? brightness_raw * 100 / brightness_max : -1;
+    const int low_power = file_exist("/run/waveos-power-cap");
+    const uint32_t silver = 0xdce0eb;
+    char state[64];
+    quick_value_set(0, online ? "Connected" : "Offline", online ? 0xa5d4c1 : 0x959bad);
+    quick_value_set(1, bluetooth ? "Ready" : "Off", bluetooth ? 0xa8b6dd : 0x959bad);
+    quick_numeric(2, battery, "%", battery <= 20 ? 0xff9a9f : silver);
+    if (temp >= 0) snprintf(state, sizeof(state), "%ld °C", temp);
+    else snprintf(state, sizeof(state), "—");
+    quick_value_set(3, state, temp >= 75 ? 0xff9a9f : silver);
+    if (gpu_temp >= 0) snprintf(gpu, sizeof(gpu), "%ld °C", gpu_temp);
+    else if (gpu_hz > 0) snprintf(gpu, sizeof(gpu), "%ld MHz", gpu_hz / 1000000);
+    quick_value_set(4, gpu, gpu_temp >= 75 ? 0xff9a9f : silver);
+    status_memory(ram, sizeof(ram));
+    long used, total;
+    const long memory = sscanf(ram, "%ld / %ld MB", &used, &total) == 2 && total > 0 ? used * 100 / total : -1;
+    quick_numeric(5, memory, "%", quick_load_color(memory));
+    quick_numeric(6, timer ? (long) status_frames : -1, " FPS", silver);
+    quick_value_set(8, low_power ? "On" : "Off", low_power ? 0xa5d4c1 : 0x959bad);
+    quick_numeric(9, volume, "%", silver);
+    quick_numeric(10, brightness, "%", silver);
+    quick_value_set(12, online ? "Choose network" : "Offline", silver);
+    const long fractions[] = {online * 100, bluetooth * 100, battery, cpu,
+                             gpu_load >= 0 && gpu_load <= 100 ? gpu_load : gpu_temp,
+                             memory, timer ? status_frames * 100L / 60L : -1};
+    for (size_t i = 0; i < A_SIZE(fractions); ++i)
+        lv_bar_set_value(quick_gauges[i], fractions[i] < 0 ? 0 : (int) fractions[i], LV_ANIM_OFF);
+    lv_bar_set_value(quick_sliders[0], volume < 0 ? 0 : (int) volume, LV_ANIM_OFF);
+    lv_bar_set_value(quick_sliders[1], brightness < 0 ? 0 : (int) brightness, LV_ANIM_OFF);
+    const char *clock = get_datetime();
+    if (clock && strcmp(clock, lv_label_get_text(quick_clock))) lv_label_set_text(quick_clock, clock);
+    snprintf(state, sizeof(state), battery >= 0 ? "%ld%%" : "—", battery);
+    if (strcmp(state, lv_label_get_text(quick_battery))) lv_label_set_text(quick_battery, state);
+    if (strcmp(music, lv_label_get_text(quick_track))) lv_label_set_text(quick_track, music);
+    status_frames = 0;
+}
+
+static void status_close(void) {
+    if (!status_panel) return;
+    lv_timer_del(status_timer);
+    status_timer = NULL;
+    lv_obj_del(status_panel);
+    status_panel = NULL;
+    if (quick_backdrop) lv_obj_del(quick_backdrop);
+    quick_backdrop = NULL;
+}
+
+static void status_slide(void *panel, const int32_t offset) {
+    lv_obj_set_x(panel, offset);
+}
+
+static void quick_select(int delta) {
+    if (quick_tab == 0) return;
+    quick_selection = (quick_selection + delta + 4) % 4;
+    for (int i = 0; i < 4; ++i) {
+        const int active = i == quick_selection;
+        lv_obj_set_style_bg_opa(quick_action_cards[i], active ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_opa(quick_action_cards[i], active ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    }
+}
+
+static void quick_switch(void) {
+    if (!status_panel) return;
+    quick_tab = !quick_tab;
+    for (int i = 0; i < 2; ++i) {
+        if (i == quick_tab) lv_obj_clear_flag(quick_pages[i], LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(quick_pages[i], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_bg_opa(quick_tabs[i], i == quick_tab ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_opa(quick_tabs[i], i == quick_tab ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    }
+    quick_select(0);
+}
+
+static void quick_apply(int delta) {
+    const char *action = NULL;
+    if (quick_tab == 0) action = delta < 0 ? "previous" : delta > 0 ? "next" : "music";
+    else if (quick_selection == 0) action = delta < 0 ? "volume-down" : delta > 0 ? "volume-up" : "mute";
+    else if (quick_selection == 1 && delta) action = delta < 0 ? "brightness-down" : "brightness-up";
+    else if (quick_selection == 2 && delta == 0) action = "power";
+    else if (quick_selection == 3 && delta == 0) {
+        status_close();
+        load_mux("net_profile");
+        mux_input_stop();
+        return;
+    }
+    if (!action || quick_task > 0) return;
+    char path[MAX_BUFFER_SIZE];
+    snprintf(path, sizeof(path), "%s/explorer/wave-controls.sh", theme_base);
+    quick_task = fork();
+    if (!quick_task) {
+        execl("/bin/sh", "sh", path, action, (char *) NULL);
+        _exit(127);
+    }
+}
+
+#define QUICK_WIDTH 376
+
+static lv_obj_t *quick_box(lv_obj_t *parent, int x, int y, int w, int h) {
+    lv_obj_t *box = lv_obj_create(parent);
+    lv_obj_remove_style_all(box);
+    lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_pos(box, x, y);
+    lv_obj_set_size(box, w, h);
+    return box;
+}
+
+static lv_obj_t *quick_label(lv_obj_t *parent, int x, int y, const char *text) {
+    lv_obj_t *label = lv_label_create(parent);
+    lv_obj_set_style_text_color(label, lv_color_hex(0xc0c5d5), 0);
+    lv_label_set_text(label, text);
+    lv_obj_set_pos(label, x, y);
+    return label;
+}
+
+static void quick_icon(lv_obj_t *parent, int x, int y, const char *name, int scale) {
+    char path[MAX_BUFFER_SIZE];
+    snprintf(path, sizeof(path), "M:%s/quick-icons/%s.png", theme_base, name);
+    lv_obj_t *image = lv_img_create(parent);
+    lv_img_set_src(image, path);
+    lv_img_set_pivot(image, 0, 0);
+    lv_img_set_zoom(image, scale);
+    lv_obj_set_pos(image, x, y);
+}
+
+static lv_obj_t *quick_bar(lv_obj_t *parent, int x, int y, int w) {
+    lv_obj_t *bar = lv_bar_create(parent);
+    lv_obj_set_pos(bar, x, y);
+    lv_obj_set_size(bar, w, 7);
+    lv_obj_set_style_bg_color(bar, lv_color_hex(0x292d39), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_radius(bar, 4, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(bar, lv_color_hex(0x9ba2b8), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_obj_set_style_radius(bar, 4, LV_PART_INDICATOR);
+    return bar;
+}
+
+static void quick_rule(lv_obj_t *page, int y) {
+    lv_obj_t *rule = quick_box(page, 20, y, QUICK_WIDTH - 40, 1);
+    lv_obj_set_style_bg_color(rule, lv_color_hex(0x424658), 0);
+    lv_obj_set_style_bg_opa(rule, LV_OPA_COVER, 0);
+}
+
+static void quick_focus_style(lv_obj_t *obj) {
+    lv_obj_set_style_radius(obj, 7, 0);
+    lv_obj_set_style_bg_color(obj, lv_color_hex(0x2d3445), 0);
+    lv_obj_set_style_border_color(obj, lv_color_hex(0x666f88), 0);
+    lv_obj_set_style_border_width(obj, 1, 0);
+}
+
+static void status_open(void) {
+    static const char *const icons[] = {"wifi", "bluetooth", "battery", "cpu", "gpu", "ram", "fps"};
+    static const int rows[] = {105, 144, 183, 232, 271, 310, 66};
+    static const char *const settings[] = {"Volume", "Brightness", "Low power", "Wi-Fi network"};
+    static const char *const icons_settings[] = {"volume", "brightness", "power", "wifi"};
+    static const int setting_values[] = {9, 10, 8, 12};
+    memset(quick_value, 0, sizeof(quick_value));
+    memset(quick_text, 0, sizeof(quick_text));
+    memset(quick_color, 0, sizeof(quick_color));
+    char scene[MAX_BUFFER_SIZE];
+    snprintf(scene, sizeof(scene), "M:%s/home-slide/wallpapers/wall-Image-Moonrise.png", theme_base);
+    quick_backdrop = lv_img_create(ui_screen);
+    lv_img_set_src(quick_backdrop, scene);
+    lv_obj_set_pos(quick_backdrop, 0, 0);
+    status_panel = quick_box(ui_screen, 0, 0, QUICK_WIDTH, 480);
+    lv_obj_set_style_bg_color(status_panel, lv_color_hex(0x11141d), 0);
+    lv_obj_set_style_bg_opa(status_panel, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(status_panel, lv_color_hex(0x333747), 0);
+    lv_obj_set_style_border_width(status_panel, 1, 0);
+    lv_obj_set_style_radius(status_panel, 12, 0);
+    lv_obj_add_event_cb(status_panel, status_draw, LV_EVENT_DRAW_MAIN_END, NULL);
+    for (int i = 0; i < 2; ++i) {
+        quick_pages[i] = quick_box(status_panel, 0, 0, QUICK_WIDTH - 2, 478);
+        quick_tabs[i] = quick_box(status_panel, 19 + i * 59, 12, 51, 34);
+        quick_focus_style(quick_tabs[i]);
+        quick_icon(quick_tabs[i], 14, 5, i ? "settings" : "home", 192);
+    }
+    quick_clock = quick_label(status_panel, 184, 18, "");
+    quick_icon(status_panel, 281, 15, "battery", 192);
+    quick_battery = quick_label(status_panel, 310, 18, "");
+    quick_rule(status_panel, 54);
+    quick_rule(status_panel, 433);
+    quick_label(status_panel, 20, 447, "L/R Tabs    A Select    B Back");
+    for (int i = 0; i < 7; ++i) {
+        quick_icon(quick_pages[0], 22, rows[i], icons[i], 192);
+        if (i >= 3 && i <= 5) quick_label(quick_pages[0], 55, rows[i] + 3, i == 3 ? "CPU" : i == 4 ? "GPU" : "RAM");
+        quick_value[i] = quick_label(quick_pages[0], i >= 3 && i <= 5 ? 107 : 55, rows[i] + 3, "—");
+        quick_gauges[i] = quick_bar(quick_pages[0], 178, rows[i] + 11, 177);
+    }
+    quick_rule(quick_pages[0], 219);
+    quick_rule(quick_pages[0], 346);
+    quick_icon(quick_pages[0], 27, 368, "music", 256);
+    quick_track = quick_label(quick_pages[0], 75, 363, "No tracks");
+    lv_obj_set_width(quick_track, 275);
+    lv_label_set_long_mode(quick_track, LV_LABEL_LONG_DOT);
+    quick_label(quick_pages[0], 75, 391, "Previous      Play/Pause      Next");
+    for (int i = 0; i < 4; ++i) {
+        lv_obj_t *row = quick_action_cards[i] = quick_box(quick_pages[1], 15, 72 + i * 62, 342, 49);
+        quick_focus_style(row);
+        quick_icon(row, 11, 13, icons_settings[i], 192);
+        quick_label(row, 46, 15, settings[i]);
+        quick_value[setting_values[i]] = quick_label(row, 203, 15, "—");
+        if (i < 2) {
+            lv_obj_set_pos(quick_value[setting_values[i]], 283, 15);
+            quick_sliders[i] = quick_bar(row, 164, 21, 105);
+        }
+    }
+    quick_selection = 0;
+    quick_tab = 1;
+    quick_switch();
+    cpu_prev_total = 0;
+    status_refresh(NULL);
+    status_timer = lv_timer_create(status_refresh, 1000, NULL);
+    if (!config.visual.reduce_motion) {
+        lv_anim_t slide;
+        lv_anim_init(&slide);
+        lv_anim_set_var(&slide, status_panel);
+        lv_anim_set_values(&slide, -QUICK_WIDTH, 0);
+        lv_anim_set_time(&slide, 165);
+        lv_anim_set_exec_cb(&slide, status_slide);
+        lv_anim_set_path_cb(&slide, lv_anim_path_ease_out);
+        lv_anim_start(&slide);
+    }
+}
+
+static void handle_a(void) {
+    if (status_panel) { quick_apply(0); return; }
+    if (dialogue_active(&tour_dlg)) {
+        play_sound(snd_confirm);
+        answer_tour_offer(tour_dlg.selected == mux_confirm_yep);
+        return;
+    }
+
+    if (msgbox_active || hold_call) return;
+
+    if (dialogue_active(&confirm_dlg)) {
+        const mux_confirm_opt opt = (mux_confirm_opt) confirm_dlg.selected;
+        dialogue_dismiss(&confirm_dlg);
+
+        if (opt == mux_confirm_yep) {
+            if (pending_power_action == 1) {
+                toast_message(lang.generic.rebooting, tst_wait_f);
+                load_mux("reboot");
+            } else {
+                toast_message(lang.generic.shutting_down, tst_wait_f);
+                load_mux("shutdown");
+            }
+
+            mux_input_stop();
+        }
+
+        return;
+    }
+
+    const char *browser_action = NULL;
+    if (current_item_index == tile_explore) browser_action = "mugar-explore";
+
+    if (current_item_index == tile_info) browser_action = "mugar-customize";
+    if (current_item_index == tile_fishy) browser_action = "mugar-sharky";
+    if (current_item_index == tile_chlamydia) return;
+    if (current_item_index == tile_favourites) browser_action = "mugar-favourites";
+    if (browser_action && file_exist("/mnt/mmc/MUOS/theme/mugar/explorer/run.sh")
+        && strcmp(passcode.code.setting, "000000") == 0) {
+        play_sound(snd_confirm);
+        load_mux(browser_action);
+        safe_quit(0);
+        mux_input_stop();
+        return;
+    }
+
+    if (current_item_index == tile_balatro) {
+        char path[sizeof(balatro_path)];
+        memcpy(path, balatro_path, sizeof(path));
+        play_sound(snd_confirm);
+        if (load_content(0, path)) {
+            if (!content_launch_is_integrated()) fade_out_screen();
+            load_mux("launcher");
+            safe_quit(0);
+            mux_input_stop();
+        }
+        return;
+    }
+
+    if (current_item_index == tile_opencloud) {
+        const char *app = "/mnt/mmc/MUOS/application/OpenCloud";
+        if (file_exist("/mnt/mmc/MUOS/application/OpenCloud/mux_launch.sh")) {
+            play_sound(snd_confirm);
+            write_text_to_file(MUOS_APP_LOAD, "w", CHAR, app);
+            load_mux("app");
+            safe_quit(0);
+            mux_input_stop();
+        }
+        return;
+    }
+
+    if (current_item_index == tile_terminal) {
+        play_sound(snd_confirm);
+        load_mux("terminal");
+        safe_quit(0);
+        mux_input_stop();
+        return;
+    }
+
+    static int16_t kiosk_pass = 0;
+
+    typedef enum {
+        menu_general,
+        menu_content,
+        menu_reboot,
+        menu_shutdown,
+    } menu_action;
+
+    typedef struct {
+        const char *mux_name;
+        int16_t *kiosk_flag;
+        menu_action menu_action;
+    } menu_entry;
+
+    static const menu_entry entries[ui_count_dynamic] = {
+        {"explore", &kiosk.launch.explore, menu_content},
+        {"collection", &kiosk.launch.collection, menu_content},
+        {"history", &kiosk.launch.history, menu_content},
+        {"app", &kiosk.launch.application, menu_general},
+        {"info", &kiosk.launch.information, menu_general},
+        {"config", &kiosk.launch.configuration, menu_general},
+        {"reboot", &kiosk_pass, menu_reboot},
+        {"shutdown", &kiosk_pass, menu_shutdown},
+    };
+
+    if ((unsigned) current_item_index >= tile_balatro) return;
+    const menu_entry *entry = &entries[current_item_index];
+
+    if (is_ksk(*entry->kiosk_flag)) {
+        kiosk_denied();
+        return;
+    }
+
+    switch (entry->menu_action) {
+        case menu_general:
+            play_sound(snd_confirm);
+            break;
+        case menu_content:
+            invalidate_catalogue_cache();
+            play_sound(snd_confirm);
+            break;
+        case menu_reboot:
+            if (!config.settings.advanced.trust_power) {
+                pending_power_action = 1;
+                show_confirm_dialog(lang.muxlaunch.confirm_reboot);
+                return;
+            }
+            toast_message(lang.generic.rebooting, tst_wait_f);
+            break;
+        case menu_shutdown:
+            if (!config.settings.advanced.trust_power) {
+                pending_power_action = 2;
+                show_confirm_dialog(lang.muxlaunch.confirm_shutdown);
+                return;
+            }
+            toast_message(lang.generic.shutting_down, tst_wait_f);
+            break;
+        default:
+            return;
+    }
+
+    load_mux(entry->mux_name);
+
+    mux_input_stop();
+}
+
+static void handle_b(void) {
+    if (status_panel) {
+        status_close();
+        return;
+    }
+    if (dialogue_active(&tour_dlg)) return;
+    if (hold_call) return;
+
+    if (dialogue_active(&confirm_dlg)) {
+        dialogue_mark_cancelled(&confirm_dlg);
+        dialogue_dismiss(&confirm_dlg);
+        return;
+    }
+
+    if (msgbox_active) {
+        handle_msgbox_dismiss();
+        return;
+    }
+
+    if (current_item_index != 0) list_nav_move(current_item_index, -1);
+}
+
+static void handle_x_press(void) {
+    if (status_panel) {
+        status_close();
+        load_mux("tweakadv");
+        mux_input_stop();
+        return;
+    }
+    if (dialogue_active(&tour_dlg)) return;
+
+    orientation_handle_skip();
+}
+
+static void handle_x(void) {
+    if (status_panel) return;
+    if (dialogue_active(&tour_dlg)) return;
+
+    if (orientation_handle_skip()) return;
+
+    if (msgbox_active || hold_call) return;
+
+    if (current_item_index == 5) {
+        play_sound(snd_confirm);
+
+        load_mux("kiosk");
+        mux_input_stop();
+    }
+}
+
+static int arc_launch_allowed(void) {
+    return current_item_index == 3 && !status_panel && !msgbox_active && !dialogue_active(&tour_dlg) && !dialogue_active(&confirm_dlg)
+           && !hold_call;
+}
+
+static void handle_arc_press(void) {
+    arc_hold_started = arc_launch_allowed() ? mux_input_tick() : 0;
+    arc_hold_fired = 0;
+}
+
+static void handle_arc_hold(void) {
+    if (!arc_hold_started || arc_hold_fired || !arc_launch_allowed()) return;
+    if (mux_input_tick() - arc_hold_started < 1000) return;
+
+    arc_hold_fired = 1;
+    play_sound(snd_confirm);
+    load_mux("arc");
+    mux_input_stop();
+}
+
+static void handle_arc_release(void) {
+    arc_hold_started = 0;
+    arc_hold_fired = 0;
+}
+
+static void handle_help(void) {
+    if (msgbox_active || progress_onscreen != -1 || hold_call || dialogue_active(&confirm_dlg)) return;
+
+    play_sound(snd_info_open);
+    show_help();
+}
+
+static void home_single_press(lv_timer_t *timer __attribute__((unused))) {
+    home_tap_timer = NULL;
+    status_close();
+    mugar_focus(tile_explore);
+}
+
+static void handle_home(void) {
+    if (msgbox_active || hold_call || dialogue_active(&confirm_dlg) || dialogue_active(&tour_dlg)
+        || progress_onscreen != -1) return;
+    if (home_tap_timer) {
+        lv_timer_del(home_tap_timer);
+        home_tap_timer = NULL;
+        if (status_panel) status_close();
+        else status_open();
+        return;
+    }
+    home_tap_timer = lv_timer_create(home_single_press, HOME_DOUBLE_PRESS_MS, NULL);
+    lv_timer_set_repeat_count(home_tap_timer, 1);
+}
+
+static int open_home_events(void) {
+    char path[32], name[64];
+    for (int index = 0; index < 24; index++) {
+        snprintf(path, sizeof(path), "/dev/input/event%d", index);
+        const int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0) continue;
+        if (ioctl(fd, EVIOCGNAME(sizeof(name)), name) > 0 && strcmp(name, "muOS-Keys") == 0) return fd;
+        close(fd);
+    }
+    return -1;
+}
+
+static void poll_home_events(lv_timer_t *timer __attribute__((unused))) {
+    struct input_event event;
+    while (read(home_event_fd, &event, sizeof(event)) == sizeof(event)) {
+        if (event.type != EV_KEY) continue;
+        if (event.code == BTN_MODE) {
+            if (event.value == 1) {
+                home_button_down = 1;
+                home_button_combo = 0;
+            } else if (event.value == 0 && home_button_down) {
+                home_button_down = 0;
+                if (!home_button_combo) handle_home();
+            }
+        } else if (home_button_down && event.value == 1) {
+            home_button_combo = 1;
+        }
+    }
+}
+
+static void handle_home_fallback(void) {
+    if (home_event_fd < 0) handle_home();
+}
+
+static int mugar_top_row(void) {
+    return current_item_index < tile_info || current_item_index >= tile_balatro;
+}
+
+static const int home_tiles[] = {
+    tile_explore, tile_favourites, tile_history, tile_apps, tile_search, tile_balatro, tile_terminal, tile_fishy, tile_chlamydia, tile_opencloud,
+};
+static const char *const home_cards[] = {
+    "explore", "collection", "history", "apps", "search", "balatro", "terminal", "fishy", "chlamydia", "opencloud",
+};
+static lv_obj_t *home_strip;
+static lv_obj_t *home_card_widgets[A_SIZE(home_cards)];
+static int home_card_focused[A_SIZE(home_cards)];
+static lv_img_dsc_t home_images[A_SIZE(home_cards)][2];
+static SDL_Surface *home_surfaces[A_SIZE(home_cards)][2];
+static lv_obj_t *home_wallpaper;
+static lv_obj_t *home_bar_top;
+static lv_obj_t *home_bar_bottom;
+extern SDL_Surface *IMG_Load(const char *path);
+
+static int home_image_load(const char *path, lv_img_dsc_t *image, SDL_Surface **surface) {
+    SDL_Surface *loaded = IMG_Load(path);
+    if (!loaded) return 0;
+    *surface = SDL_ConvertSurfaceFormat(loaded, SDL_PIXELFORMAT_BGRA32, 0);
+    SDL_FreeSurface(loaded);
+    if (!*surface) return 0;
+    const SDL_Surface *pixels = *surface;
+    if (pixels->pitch != pixels->w * 4) return 0;
+    image->header.cf = LV_IMG_CF_TRUE_COLOR_ALPHA;
+    image->header.w = pixels->w;
+    image->header.h = pixels->h;
+    image->data_size = (uint32_t) (pixels->pitch * pixels->h);
+    image->data = pixels->pixels;
+    return 1;
+}
+static int32_t home_position;
+static int home_order[A_SIZE(home_tiles)];
+static int home_count;
+static int home_last_tile = tile_explore;
+static unsigned home_matte = 0x232323;
+static unsigned home_style;
+static unsigned home_font;
+static char home_wall[96];
+static int home_header[3] = {-1, -1, -1};
+
+static lv_obj_t *home_brand_icon;
+static lv_timer_t *home_brand_timer;
+static unsigned home_brand_frame;
+
+static void home_brand_tick(lv_timer_t *timer) {
+    char path[MAX_BUFFER_SIZE];
+    snprintf(path, sizeof(path), "M:%s/wave-brand/wave-%u.png", theme_base, home_brand_frame % 8);
+    lv_img_set_src(home_brand_icon, path);
+    if (++home_brand_frame == 17) {
+        lv_timer_del(timer);
+        home_brand_timer = NULL;
+    }
+}
+
+static void home_brand_start(void) {
+    if (home_header[0] >= 0 || config.visual.reduce_motion) return;
+    home_brand_icon = lv_img_create(ui_pnl_wall);
+    lv_obj_set_pos(home_brand_icon, 11, 8);
+    lv_obj_set_style_bg_color(home_brand_icon, lv_color_hex(home_matte), 0);
+    lv_obj_set_style_bg_opa(home_brand_icon, home_wallpaper ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
+    home_brand_frame = 0;
+    home_brand_timer = lv_timer_create(home_brand_tick, 105, NULL);
+}
+
+static int home_index(int tile) {
+    for (int i = 0; i < home_count; ++i) {
+        if (home_tiles[home_order[i]] == tile) return i;
+    }
+    return -1;
+}
+
+static void home_read_layout(void) {
+    home_wall[0] = '\0';
+    home_matte = 0x232323;
+    home_style = home_font = 0;
+    for (int i = 0; i < 3; ++i) home_header[i] = -1;
+    home_count = 0;
+    for (size_t i = 0; i < A_SIZE(home_tiles); ++i) {
+        if (home_tiles[i] != tile_search) home_order[home_count++] = (int) i;
+    }
+    char path[MAX_BUFFER_SIZE];
+    snprintf(path, sizeof(path), "%s/home-slide/layout.txt", theme_base);
+    FILE *layout = fopen(path, "r");
+    if (!layout) return;
+    int layout_version = 1;
+    char line[192];
+    while (fgets(line, sizeof(line), layout)) {
+        if (strncmp(line, "order ", 6) == 0) {
+            int order[A_SIZE(home_tiles)], count = 0;
+            unsigned seen = 0;
+            for (char *value = strtok(line + 6, " "); value; value = strtok(NULL, " ")) {
+                char *end;
+                const long n = strtol(value, &end, 10);
+                if (end == value || (*end && *end != '\n') || n < 0 || n >= (long) A_SIZE(home_tiles) || n == 4
+                    || (seen & (1U << n))) continue;
+                order[count++] = (int) n;
+                seen |= 1U << n;
+            }
+            if (count) {
+                memcpy(home_order, order, (size_t) count * sizeof(order[0]));
+                home_count = count;
+            }
+        } else if (sscanf(line, "version %d", &layout_version) == 1) {
+        } else if (sscanf(line, "color %x", &home_matte) == 1) {
+        } else if (sscanf(line, "style %u", &home_style) == 1) {
+        } else if (sscanf(line, "font %u", &home_font) == 1) {
+        } else if (sscanf(line, "header %d %d %d", &home_header[0], &home_header[1], &home_header[2]) == 3) {
+        } else if (strncmp(line, "wall ", 5) == 0) {
+            const size_t len = strcspn(line + 5, "\r\n");
+            if (len < sizeof(home_wall) && !strchr(line + 5, '/') && !strncmp(line + 5, "wall-", 5)) {
+                memcpy(home_wall, line + 5, len);
+                home_wall[len] = '\0';
+            }
+        }
+    }
+    fclose(layout);
+    if (layout_version < 2 && home_index(tile_opencloud) < 0) {
+        home_order[home_count++] = (int) A_SIZE(home_tiles) - 1;
+    }
+}
+
+static void home_apply_header(void) {
+    const lv_font_t *font = lv_obj_get_style_text_font(ui_lbl_datetime, 0);
+    if (home_font == 1) font = font_style_variant(font, 1, 0);
+    if (home_font == 2) font = LV_FONT_DEFAULT;
+    if (font) {
+        lv_obj_set_style_text_font(ui_lbl_datetime, font, 0);
+        lv_obj_set_style_text_font(ui_lbl_battery_percent, font, 0);
+        lv_obj_set_style_text_font(ui_lbl_title, font, 0);
+    }
+    if (home_header[0] < 0) return;
+    extern lv_obj_t *ui_sta_capacity;
+    lv_obj_t *wave = lv_img_create(ui_pnl_header);
+    char wave_path[MAX_BUFFER_SIZE];
+    snprintf(wave_path, sizeof(wave_path), "M:%s/wave-brand/wave-0.png", theme_base);
+    lv_img_set_src(wave, wave_path);
+    lv_obj_add_flag(wave, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_t *battery = lv_obj_create(ui_pnl_header);
+    lv_obj_remove_style_all(battery);
+    lv_obj_set_flex_flow(battery, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(battery, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(battery, 5, 0);
+    lv_obj_set_height(battery, LV_SIZE_CONTENT);
+    lv_obj_add_flag(battery, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_t *const widgets[] = {NULL, ui_lbl_datetime, ui_sta_network, ui_sta_capacity,
+                                 ui_sta_bluetooth, ui_lbl_title, ui_lbl_battery_percent, wave, battery};
+    const lv_align_t anchors[] = {LV_ALIGN_LEFT_MID, LV_ALIGN_CENTER, LV_ALIGN_RIGHT_MID};
+    const int margin[] = {14, 0, -14};
+    lv_obj_add_flag(ui_con_glyphs, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(ui_lbl_datetime, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(ui_lbl_title, LV_OBJ_FLAG_HIDDEN);
+    for (size_t i = 0; i < A_SIZE(anchors); ++i) {
+        const int selected = home_header[i];
+        if (selected <= 0 || selected >= (int) A_SIZE(widgets)) continue;
+        lv_obj_t *widget = widgets[selected];
+        if (selected == 8) {
+            lv_obj_set_parent(ui_lbl_battery_percent, battery);
+            lv_obj_set_parent(ui_sta_capacity, battery);
+            lv_obj_clear_flag(ui_lbl_battery_percent, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_FLOATING);
+            lv_obj_clear_flag(ui_sta_capacity, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_FLOATING);
+        }
+        lv_obj_t *slot = lv_obj_create(ui_pnl_header);
+        lv_obj_remove_style_all(slot);
+        lv_obj_clear_flag(slot, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(slot, LV_OBJ_FLAG_FLOATING);
+        lv_obj_set_size(slot, 183, lv_obj_get_height(ui_pnl_header));
+        lv_obj_align(slot, anchors[i], margin[i], 0);
+        lv_obj_set_parent(widget, slot);
+        lv_obj_set_width(widget, LV_SIZE_CONTENT);
+        if (selected == 1 || selected == 5 || selected == 6) {
+            lv_obj_set_style_pad_all(widget, 0, 0);
+            lv_obj_set_style_text_align(widget, LV_TEXT_ALIGN_LEFT, 0);
+            lv_label_set_long_mode(widget, LV_LABEL_LONG_CLIP);
+        }
+        lv_obj_align(widget, anchors[i], 0, 0);
+        lv_obj_clear_flag(widget, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+
+static int home_prepare_card(int index, int selected) {
+    lv_img_dsc_t *image = &home_images[index][selected];
+    if (image->data) return 1;
+    const char *suffix = selected ? (home_style == 1 || home_style == 4 ? "-compact" : "")
+                                  : (home_style == 2 || home_style == 4 ? "-bright" : "-side");
+    char path[MAX_BUFFER_SIZE];
+    snprintf(path, sizeof(path), "%s/home-slide/%s%s.png", theme_base, home_cards[home_order[index]], suffix);
+    return home_image_load(path, image, &home_surfaces[index][selected]);
+}
+
+static void home_slide_frame(void *strip, int32_t position) {
+    (void) strip;
+    home_position = position;
+    for (int i = 0; i < home_count; ++i) {
+        const int32_t offset = i * 1000 - position;
+        const int focused = i == (position + 500) / 1000;
+        if (!home_card_widgets[i]) continue;
+        if (abs(i - (position + 500) / 1000) > (home_style == 3 ? 0 : 2)) {
+            lv_obj_add_flag(home_card_widgets[i], LV_OBJ_FLAG_HIDDEN);
+            continue;
+        }
+        lv_obj_clear_flag(home_card_widgets[i], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_t *card = home_card_widgets[i];
+        if (!home_prepare_card(i, focused)) continue;
+        const lv_img_dsc_t *image = &home_images[i][focused];
+        const int width = image->header.w, height = image->header.h;
+        if (home_card_focused[i] != focused) {
+            lv_img_set_src(card, image);
+            home_card_focused[i] = focused;
+            if (focused) lv_obj_move_foreground(card);
+        }
+        lv_obj_set_x(card, 320 - width / 2 + offset * (home_style == 1 || home_style == 4 ? 177 : home_style == 3 ? 250 : 206) / 1000);
+        lv_obj_set_y(card, 187 - height / 2);
+    }
+}
+
+static void home_slide(int from, int to) {
+    if (!home_strip) {
+        home_strip = lv_obj_create(ui_pnl_wall);
+        lv_obj_remove_style_all(home_strip);
+        lv_obj_clear_flag(home_strip, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_size(home_strip, 640, 344);
+        lv_obj_set_pos(home_strip, 0, 53);
+        lv_obj_set_style_bg_color(home_strip, lv_color_hex(home_matte), 0);
+        lv_obj_set_style_bg_opa(home_strip, LV_OPA_COVER, 0);
+        lv_obj_add_flag(home_strip, LV_OBJ_FLAG_HIDDEN);
+        if (home_wallpaper) lv_obj_set_style_bg_opa(home_strip, LV_OPA_TRANSP, 0);
+        for (int i = 0; i < home_count; ++i) {
+            lv_obj_t *card = home_card_widgets[i] = lv_img_create(home_strip);
+            home_card_focused[i] = -1;
+            lv_obj_clear_flag(card, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        }
+    }
+
+    const int32_t start = lv_obj_has_flag(home_strip, LV_OBJ_FLAG_HIDDEN) ? from * 1000 : home_position;
+    lv_anim_del(home_strip, home_slide_frame);
+    lv_obj_clear_flag(home_strip, LV_OBJ_FLAG_HIDDEN);
+    if (start == to * 1000) {
+        home_slide_frame(home_strip, start);
+        return;
+    }
+    lv_anim_t slide;
+    lv_anim_init(&slide);
+    lv_anim_set_var(&slide, home_strip);
+    lv_anim_set_values(&slide, start, to * 1000);
+    lv_anim_set_time(&slide, 230);
+    lv_anim_set_exec_cb(&slide, home_slide_frame);
+    lv_anim_set_path_cb(&slide, lv_anim_path_ease_out);
+    lv_anim_start(&slide);
+}
+
+static void home_wallpaper_set(void) {
+    char path[MAX_BUFFER_SIZE];
+    if (home_wall[0]) {
+        snprintf(path, sizeof(path), "M:%s/home-slide/wallpapers/%s", theme_base, home_wall);
+        home_wallpaper = lv_img_create(ui_pnl_wall);
+        lv_img_set_src(home_wallpaper, path);
+    } else {
+        home_wallpaper = lv_obj_create(ui_pnl_wall);
+        lv_obj_remove_style_all(home_wallpaper);
+        lv_obj_clear_flag(home_wallpaper, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_size(home_wallpaper, 640, 480);
+        lv_obj_set_style_bg_color(home_wallpaper, lv_color_hex(home_matte), 0);
+        lv_obj_set_style_bg_opa(home_wallpaper, LV_OPA_COVER, 0);
+    }
+    lv_obj_align(home_wallpaper, LV_ALIGN_CENTER, 0, 0);
+    if (home_header[0] < 0) {
+        home_bar_top = lv_img_create(ui_pnl_wall);
+        snprintf(path, sizeof(path), "M:%s/home-slide/chrome/top.png", theme_base);
+        lv_img_set_src(home_bar_top, path);
+        lv_obj_set_pos(home_bar_top, 0, 0);
+    }
+    home_bar_bottom = lv_img_create(ui_pnl_wall);
+    lv_obj_set_pos(home_bar_bottom, 0, 397);
+}
+
+static void home_wallpaper_footer(void) {
+    if (!home_bar_bottom) return;
+    static const char *const variants[] = {"info", "config", "reboot", "shutdown"};
+    const char *name = mugar_top_row() ? "top" : variants[current_item_index - tile_info];
+    char path[MAX_BUFFER_SIZE];
+    snprintf(path, sizeof(path), "M:%s/home-slide/chrome/%s-footer.png", theme_base, name);
+    lv_img_set_src(home_bar_bottom, path);
+}
+
+static void mugar_focus(const int target) {
+    const int next = target == tile_explore && home_count && home_index(tile_explore) < 0
+                     ? home_tiles[home_order[0]] : target;
+    const int delta = next - current_item_index;
+    if (delta > 0) list_nav_next(delta);
+    if (delta < 0) list_nav_prev(-delta);
+    const int index = home_index(current_item_index);
+    if (index >= 0) {
+        home_last_tile = current_item_index;
+        home_slide(index, index);
+    }
+    home_wallpaper_footer();
+}
+
+static void mugar_horizontal(const int direction) {
+    if (mugar_top_row()) {
+        for (int i = 0; i < home_count; ++i) {
+            if (home_tiles[home_order[i]] != current_item_index) continue;
+            const int next = i + direction;
+            if (next >= 0 && next < home_count) {
+                const int delta = home_tiles[home_order[next]] - current_item_index;
+                if (delta > 0) list_nav_next(delta);
+                if (delta < 0) list_nav_prev(-delta);
+                home_last_tile = current_item_index;
+                home_slide(i, next);
+            }
+            return;
+        }
+    } else {
+        const int next = current_item_index + direction;
+        if (next >= tile_info && next <= tile_shutdown) mugar_focus(next);
+    }
+}
+
+static void handle_up(void) {
+    if (status_panel) { quick_select(-1); return; }
+    if (msgbox_active) return;
+    if (dialogue_active(&tour_dlg) || dialogue_active(&confirm_dlg)) {
+        dialogue_handle_dpad(dialogue_active(&tour_dlg) ? &tour_dlg : &confirm_dlg, &theme, -1, 1);
+        return;
+    }
+    if (!mugar_top_row()) {
+        set_nav_input_dir(nav_dir_up);
+        const int target = home_last_tile;
+        mugar_focus(home_index(target) >= 0 ? target : home_tiles[home_order[0]]);
+    }
+}
+
+static void handle_down(void) {
+    if (status_panel) { quick_select(1); return; }
+    if (msgbox_active) return;
+    if (dialogue_active(&tour_dlg) || dialogue_active(&confirm_dlg)) {
+        dialogue_handle_dpad(dialogue_active(&tour_dlg) ? &tour_dlg : &confirm_dlg, &theme, +1, 1);
+        return;
+    }
+    if (mugar_top_row()) {
+        set_nav_input_dir(nav_dir_down);
+        const int tile = current_item_index >= tile_balatro ? tile_apps : current_item_index;
+        mugar_focus(tile + tile_info);
+    }
+}
+
+static void handle_left(void) {
+    if (status_panel) { quick_apply(-1); return; }
+    if (msgbox_active) return;
+    if (dialogue_active(&tour_dlg) || dialogue_active(&confirm_dlg)) {
+        dialogue_handle_dpad(dialogue_active(&tour_dlg) ? &tour_dlg : &confirm_dlg, &theme, -1, 0);
+        return;
+    }
+    set_nav_input_dir(nav_dir_left);
+    mugar_horizontal(-1);
+}
+
+static void handle_right(void) {
+    if (status_panel) { quick_apply(1); return; }
+    if (msgbox_active) return;
+    if (dialogue_active(&tour_dlg) || dialogue_active(&confirm_dlg)) {
+        dialogue_handle_dpad(dialogue_active(&tour_dlg) ? &tour_dlg : &confirm_dlg, &theme, +1, 0);
+        return;
+    }
+    set_nav_input_dir(nav_dir_right);
+    mugar_horizontal(+1);
+}
+
+static void init_elements(void) {
+    header_and_footer_setup();
+
+    setup_nav(
+        (struct nav_bar[]) {{ui_lbl_nav_a_glyph, "", 0}, {ui_lbl_nav_a, lang.generic.select, 0}, {NULL, NULL, 0}}
+    );
+
+#define LAUNCH(NAME, UDATA) lv_obj_set_user_data(ui_lbl_##NAME##_launch, UDATA);
+    LAUNCH_ELEMENTS
+#undef LAUNCH
+
+    lv_obj_set_user_data(ui_lbl_balatro_launch, "balatro");
+    lv_obj_set_user_data(ui_lbl_terminal_launch, "terminal");
+    lv_obj_set_user_data(ui_lbl_search_launch, "search");
+    lv_obj_set_user_data(ui_lbl_fishy_launch, "fishy");
+    lv_obj_set_user_data(ui_lbl_chlamydia_launch, "chlamydia");
+    lv_obj_set_user_data(ui_lbl_opencloud_launch, "opencloud");
+
+    overlay_display();
+}
+
+int muxlaunch_main(void) {
+    if (strcmp(config.theme.active, "mugar") != 0 || kiosk.enable || config.boot.factory_reset
+        || strcmp(passcode.code.launch, "000000") != 0 || file_exist(RUN_PATH "safe_mode")) {
+        int (*original)(void) = (int (*)(void)) dlsym(RTLD_NEXT, "muxlaunch_main");
+        return original();
+    }
+    init_module(__func__);
+    init_theme(1, 1);
+
+    init_ui_common_screen(&theme, &device, &lang, lang.muxlaunch.title);
+    init_muxlaunch(ui_pnl_content);
+    CREATE_STATIC_ITEM(launch, balatro);
+    CREATE_STATIC_ITEM(launch, terminal);
+    CREATE_STATIC_ITEM(launch, search);
+    CREATE_STATIC_ITEM(launch, fishy);
+    CREATE_STATIC_ITEM(launch, chlamydia);
+    CREATE_STATIC_ITEM(launch, opencloud);
+    init_elements();
+
+    lv_obj_set_user_data(ui_screen, mux_module);
+    lv_label_set_text(ui_lbl_datetime, get_datetime());
+
+    init_fonts();
+    init_navigation_group();
+
+    if (file_exist(CONTENT_SWITCH_FAILED)) {
+        remove(CONTENT_SWITCH_FAILED);
+        toast_message(lang.muxmedia.playback_failed, tst_wait_m);
+    }
+
+    dialogue_init_confirm(
+        &confirm_dlg, &theme, ui_screen, lang.muxlaunch.confirm_reboot, NULL, lang.generic.confirm, lang.generic.cancel,
+        lang.generic.select, lang.generic.cancel
+    );
+
+    dialogue_init_confirm(
+        &tour_dlg, &theme, ui_screen, lang.generic.tour_offer, lang.generic.tour_offer_desc, lang.generic.yes,
+        lang.generic.no, lang.generic.select, NULL
+    );
+
+    tour_dlg.safe_default = mux_confirm_yep;
+
+    adjust_wallpaper_element(ui_group, 0, wall_general);
+    home_read_layout();
+    home_apply_header();
+    home_wallpaper_set();
+    home_wallpaper_footer();
+    home_brand_start();
+    int index = home_index(current_item_index);
+    if (index < 0 && mugar_top_row()) mugar_focus(home_tiles[home_order[0]]);
+    else {
+        if (index < 0) index = 0;
+        home_last_tile = home_tiles[home_order[index]];
+        home_slide(index, index);
+    }
+
+    init_timer(ui_gen_refresh_task, NULL);
+
+    if (file_exist(MUOS_SYS_LOAD)) remove(MUOS_SYS_LOAD);
+
+    mux_input_options input_opts = {
+        .swap_axis = 0,
+        .press_handler =
+            {
+                [mux_input_x] = handle_x_press,
+                [mux_input_a] = handle_a,
+                [mux_input_l1] = quick_switch,
+                [mux_input_r1] = quick_switch,
+                [mux_input_b] = handle_b,
+                [mux_input_y] = handle_help,
+                [mux_input_dpad_up] = handle_up,
+                [mux_input_dpad_down] = handle_down,
+                [mux_input_dpad_left] = handle_left,
+                [mux_input_dpad_right] = handle_right,
+            },
+        .release_handler = {[mux_input_menu] = handle_home_fallback},
+        .hold_handler = {
+            [mux_input_x] = handle_x,
+            [mux_input_dpad_left] = handle_left,
+            [mux_input_dpad_right] = handle_right,
+        }
+    };
+
+    init_input(&input_opts, 1);
+
+    append_combo(
+        &input_opts, (mux_input_combo) {
+                         .type_mask = BIT(mux_input_start) | BIT(mux_input_x),
+                         .press_handler = handle_arc_press,
+                         .hold_handler = handle_arc_hold,
+                         .release_handler = handle_arc_release,
+                     }
+    );
+
+    if (orientation_pending())
+        show_tour_offer();
+    else
+        orientation_introduce(mux_module, lang.muxlaunch.title, lang.muxlaunch.overview);
+
+    home_button_down = 0;
+    home_button_combo = 0;
+    home_event_fd = open_home_events();
+    lv_timer_t *home_input_timer = home_event_fd >= 0 ? lv_timer_create(poll_home_events, 20, NULL) : NULL;
+    mux_input_task(&input_opts);
+
+    if (home_input_timer) lv_timer_del(home_input_timer);
+    if (home_event_fd >= 0) {
+        close(home_event_fd);
+        home_event_fd = -1;
+    }
+    status_close();
+    if (home_tap_timer) {
+        lv_timer_del(home_tap_timer);
+        home_tap_timer = NULL;
+    }
+
+    if (home_strip) {
+        lv_obj_del(home_strip);
+        home_strip = NULL;
+    }
+    for (size_t i = 0; i < A_SIZE(home_cards); ++i) {
+        for (size_t j = 0; j < 2; ++j) {
+            if (home_surfaces[i][j]) lv_img_cache_invalidate_src(&home_images[i][j]);
+            SDL_FreeSurface(home_surfaces[i][j]);
+            home_surfaces[i][j] = NULL;
+            memset(&home_images[i][j], 0, sizeof(home_images[i][j]));
+        }
+    }
+    if (home_brand_timer) {
+        lv_timer_del(home_brand_timer);
+        home_brand_timer = NULL;
+    }
+    home_brand_icon = NULL;
+    home_wallpaper = home_bar_top = home_bar_bottom = NULL;
+    if (item_count > 0) free_items(&items, &item_count);
+
+    return 0;
+}

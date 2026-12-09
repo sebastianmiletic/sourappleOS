@@ -1,0 +1,53 @@
+# sourappleOS for RG35XX Pro
+
+sourappleOS is the Mugar-based theme and launcher for the RG35XX Pro running MustardOS 2606.0 Andromeda, build `db2a3bd0`. Keep the official image and the sourappleOS overlay together.
+
+## Restore to a new card
+
+1. Verify the image with the published MustardOS checksum. From this folder, run `shasum -a 256 -c SHA256SUMS` to check the files against the saved build checksums.
+2. Flash the compressed RG35XX Pro image in `base/` to the new card using an imaging tool. Let MustardOS finish its first boot and storage setup.
+3. Enable SSH in MustardOS and connect the Mac and handheld to the same network. Run `./restore.sh root@HANDHELD_IP` on the Mac, then reboot the handheld.
+4. Open Codex from Mustard Terminal. A new card needs its own Codex sign-in. Wave Terminal provides a separate local shell and uses your SSH configuration for future VM access.
+
+`restore.sh` checks the device and OS build, verifies the overlay and backs up the files it replaces. It does not flash or repartition the card. The official base image and the overlay are separate files. The repository contains source and the branding assets. The local build directory holds the firmware image, archives and private verification receipt.
+
+The package includes the theme, console artwork, Quick controls, the in-game Pickles colour scheme, the Balatro menu and mod-manager source, and the two terminal launchers. Games, game saves, the purchased Balatro file, imported mods, authentication, Wi-Fi settings and SSH keys stay on the original card. PortMaster must install the game before applying the Balatro menu. Run this on the handheld after Balatro has built its handheld copy.
+
+```sh
+python3 /mnt/mmc/MUOS/theme/mugar/explorer/balatro/install-menu.py
+```
+
+## Controls
+
+- Home twice opens Quick controls. L1 and R1 switch tabs. Left and Right adjust volume, brightness, or the local track. Put music in `MUSIC/` on the SD card.
+- While browsing consoles or games, Y opens or closes Search. Start opens the keyboard and switches back to the results when the keyboard is open.
+- Use the paintbrush to edit Home. A picks up or places a tile and Left or Right moves it. Up selects the header, where A opens a slot's icon choices. Down reaches Wallpaper, Tile style and Header font. Y opens tile visibility. Start saves and B backs out. To add personal wallpaper images, place PNG, JPEG, or WebP files in `MUOS/wallpapers` and press X in the wallpaper picker.
+- In the Mustard Terminal Codex console, Select shows the keyboard and Start submits the line. `/tui` opens the full-screen Codex interface and `/exit` returns to the shell. The handheld kernel lacks the namespace support required by Codex’s standard Linux sandbox. The dedicated launcher uses full filesystem access.
+- Wave Terminal is listed under Applications and includes an OpenSSH client. `wave connect user@host` opens an SSH session. The future VM connection can also use a `wave-vm` alias in `/mnt/mmc/MUOS/development/wave-terminal/ssh.conf`.
+
+## Sources
+
+- [MustardOS 2606.0 Andromeda](https://muos.dev/release/current/2606_0) and the [RG35XX Pro image](https://muos.dev/installation/torrents)
+- [MustardOS frontend source at the build revision](https://github.com/MustardOS/frontend/tree/876f00d5499a2f6a5e76e52c2b711b478980feb2)
+- [Epic Cody RG351V theme at the source revision](https://github.com/CodyV59/es-theme-epic-cody-RG351V/tree/b810e33851f2df0f86e9e2570cddab3a40961f8f). Its assets retain their original attribution and CC BY-NC-SA 4.0 terms.
+- [PortMaster Balatro](https://github.com/PortsMaster/PortMaster-New/blob/main/ports/balatro/README.md)
+- [OpenCloud for muOS 0.1.1](https://github.com/sebastianmiletic/opencloud/releases/tag/muos-v0.1.1)
+- [Libretro gameplay previews](https://github.com/libretro-thumbnails), with image URLs in `source/explorer/preview-attributions.txt`
+
+## Update an existing WaveOS card
+
+Build the launcher at the MustardOS revision listed above using `source/build-launcher.sh`. Run `python3 source/stage-sourapple.py STAGING_DIRECTORY` with Pillow installed and archive its contents as `SourAppleOS-update.tar.gz`. Run `./update-handheld.sh root@HANDHELD_IP` from this directory. The staged update backs up each file it replaces and leaves the game library, saves, and Home layout on the card.
+
+## Current build notes
+
+The supplied Apple artwork is in `assets/sourapple.jpg`. Home shows the pixel logo and the bootloader uses the matching full-screen artwork.
+
+OpenCloud for muOS 0.1.1 is bundled as a package and launches from its Home tile. Saved account activity uses OpenCloud’s own device sign-in. The restore script uses the device's FFmpeg for streaming. GitHub is the official CLI in a terminal launcher and needs its own sign-in. YouTube searches public videos and hands supported streams to the built-in player.
+
+The Balatro overlay includes the Quick controls and Game tabs, opened with two Home presses. The Mods screen stages changes and shows Restart Balatro when the selection changes. Steamodded and the ARM64 Lovely loader were tested in the actual PortMaster game. Compatibility fixes for the small-screen HUD apply when Balatro starts. The individual add-ons still have their own requirements.
+
+The ARM64 Lovely library is in `packages/liblovely-waveos-aarch64.so`. After restoring the theme and installing and launching PortMaster Balatro for the first time, copy the library to the device and run `sh /mnt/mmc/MUOS/theme/mugar/explorer/balatro/enable-loader.sh /path/to/liblovely-waveos-aarch64.so`.
+
+The GTA III package contains the PortMaster wrapper. It needs data from the original PC release of GTA III. The official image, overlay and packages have SHA-256 entries in `SHA256SUMS`.
+
+The verified transfer receipt is in `rom-import-receipt.tsv`. An archive appears there only after its ROM contents pass the handheld checksum check.

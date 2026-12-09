@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""Wave's controller-driven Home, launched only while the Wave theme is active."""
+import ctypes as C
+import os
+import re
+import subprocess
+import sys
+import time
+from collections import OrderedDict
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+STORAGE = Path("/mnt/mmc/MUOS")
+SYSTEM = Path("/opt/muos")
+RUN = Path("/run/muos")
+SDL = C.CDLL("libSDL2-2.0.so.0")
+TTF = C.CDLL("libSDL2_ttf-2.0.so.0")
+IMG = C.CDLL("libSDL2_image-2.0.so.0")
+P, I, U, B, S = C.c_void_p, C.c_int, C.c_uint32, C.c_uint8, C.c_char_p
+
+
+class Rect(C.Structure):
+    _fields_ = [(key, I) for key in ("x", "y", "w", "h")]
+
+
+class Color(C.Structure):
+    _fields_ = [(key, B) for key in ("r", "g", "b", "a")]
+
+
+def api(lib, name, result, *args):
+    f = getattr(lib, name)
+    f.restype, f.argtypes = result, args
+    return f
+
+
+init = api(SDL, "SDL_Init", I, U)
+window = api(SDL, "SDL_CreateWindow", P, S, I, I, I, I, U)
+renderer = api(SDL, "SDL_CreateRenderer", P, P, I, U)
+logical = api(SDL, "SDL_RenderSetLogicalSize", I, P, I, I)
+color = api(SDL, "SDL_SetRenderDrawColor", I, P, B, B, B, B)
+rect = api(SDL, "SDL_RenderFillRect", I, P, C.POINTER(Rect))
+outline = api(SDL, "SDL_RenderDrawRect", I, P, C.POINTER(Rect))
+line = api(SDL, "SDL_RenderDrawLine", I, P, I, I, I, I)
+present = api(SDL, "SDL_RenderPresent", None, P)
+copy = api(SDL, "SDL_RenderCopy", I, P, P, C.POINTER(Rect), C.POINTER(Rect))
+copy_rotated = api(SDL, "SDL_RenderCopyEx", I, P, P, C.POINTER(Rect), C.POINTER(Rect), C.c_double, P, I)
+poll = api(SDL, "SDL_PollEvent", I, P)
+error = api(SDL, "SDL_GetError", S)
+controllers = api(SDL, "SDL_NumJoysticks", I)
+is_controller = api(SDL, "SDL_IsGameController", I, I)
+controller_open = api(SDL, "SDL_GameControllerOpen", P, I)
+controller_close = api(SDL, "SDL_GameControllerClose", None, P)
+add_mapping = api(SDL, "SDL_GameControllerAddMapping", I, S)
+open_font = api(TTF, "TTF_OpenFont", P, S, I)
+size_text = api(TTF, "TTF_SizeUTF8", I, P, S, C.POINTER(I), C.POINTER(I))
+render_text = api(TTF, "TTF_RenderUTF8_Blended", P, P, S, Color)
+texture = api(SDL, "SDL_CreateTextureFromSurface", P, P, P)
+free_surface = api(SDL, "SDL_FreeSurface", None, P)
+destroy_texture = api(SDL, "SDL_DestroyTexture", None, P)
+query = api(SDL, "SDL_QueryTexture", I, P, P, P, C.POINTER(I), C.POINTER(I))
+load_image = api(IMG, "IMG_LoadTexture", P, P, S)
+destroy_renderer = api(SDL, "SDL_DestroyRenderer", None, P)
+destroy_window = api(SDL, "SDL_DestroyWindow", None, P)
+close_font = api(TTF, "TTF_CloseFont", None, P)
+quit_sdl = api(SDL, "SDL_Quit", None)
+
+
+def read(path, fallback=""):
+    try:
+        return Path(path).read_text().strip()
+    except OSError:
+        return fallback
+
+
+def battery():
+    for entry in Path("/sys/class/power_supply").glob("*/capacity"):
+        value = read(entry)
+        if value.isdigit():
+            return min(100, int(value))
+    return None
+
+
+def network():
+    for path in Path("/sys/class/net").glob("*"):
+        if not (path / "wireless").is_dir() or read(path / "operstate") != "up":
+            continue
+        try:
+            status = subprocess.run(
+                ["/usr/sbin/iw", "dev", path.name, "link"], text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=.3,
+            ).stdout
+            signal = re.search(r"signal:\s*(-?\d+)", status)
+            if signal:
+                dbm = int(signal[1])
+                return 3 if dbm >= -65 else 2 if dbm >= -78 else 1
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        return 1
+    return 0
+
+
+def bluetooth():
+    return any(read(path) == "U" for path in Path("/sys/class/bluetooth").glob("hci*/operstate")) or any(
+        read(path / "soft") == "0" and read(path / "hard") == "0"
+        for path in Path("/sys/class/rfkill").glob("rfkill*") if read(path / "type") == "bluetooth"
+    )
+
+
+def cpu_sample():
+    fields = read("/proc/stat").splitlines()[0].split()[1:9]
+    counters = list(map(int, fields))
+    return sum(counters), sum(counters[3:5])
+
+
+def memory():
+    values = dict(re.findall(r"^(MemTotal|MemAvailable):\s+(\d+)", read("/proc/meminfo"), re.M))
+    total = int(values.get("MemTotal", 1024))
+    return (total - int(values.get("MemAvailable", total))) // 1024, total // 1024
+
+
+def temperatures():
+    values = {}
+    for zone in Path("/sys/class/thermal").glob("thermal_zone*"):
+        name = read(zone / "type")
+        value = read(zone / "temp")
+        if value.isdecimal():
+            values[name] = f"{int(value) / 1000:.0f}°C"
+    return values
+
+
+
+class Display:
+    def __init__(self):
+        if init(0x20 | 0x2000) < 0 or TTF.TTF_Init() < 0:
+            raise RuntimeError(error())
+        self.window = window(b"WaveOS", 0, 0, 640, 480, 0x1 | 0x4)
+        self.renderer = renderer(self.window, -1, 0x6) if self.window else None
+        if not self.renderer and self.window:
+            self.renderer = renderer(self.window, -1, 1)
+        if not self.renderer:
+            raise RuntimeError(error())
+        logical(self.renderer, 640, 480)
+        font = b"/opt/muos/share/font/NotoSans/NotoSans-SemiBold.ttf"
+        self.fonts = {size: open_font(font, size) for size in (13, 15, 17, 20, 26, 32)}
+        if not all(self.fonts.values()):
+            raise RuntimeError(error())
+        self.textures = OrderedDict()
+        self.art = OrderedDict()
+        epic_style = ROOT / "epic-cody"
+        self.epic_fonts = {
+            "poster": open_font(os.fsencode(epic_style / "BebasNeue.otf"), 70),
+            "poster_small": open_font(os.fsencode(epic_style / "BebasNeue.otf"), 50),
+            "heading": open_font(os.fsencode(epic_style / "BebasNeue.otf"), 29),
+            "count": open_font(os.fsencode(epic_style / "BebasNeue.otf"), 24),
+            "body": open_font(os.fsencode(epic_style / "Acre.otf"), 14),
+        }
+
+    def box(self, x, y, w, h, tint, frame=False):
+        color(self.renderer, *tint, 255)
+        (outline if frame else rect)(self.renderer, C.byref(Rect(x, y, w, h)))
+
+    def draw_line(self, x1, y1, x2, y2, tint):
+        color(self.renderer, *tint, 255)
+        line(self.renderer, x1, y1, x2, y2)
+
+    def text_width(self, value, face):
+        width = I()
+        size_text(self.epic_fonts.get(face) or self.fonts[15], value.encode(), C.byref(width), None)
+        return width.value
+
+    def text(self, value, x, y, size=15, tint=(234, 233, 235), *,
+             face=None, align="left", max_width=None):
+        key = (value, size, tint, face)
+        if key not in self.textures:
+            font = self.epic_fonts.get(face) or self.fonts[size]
+            surface = render_text(font, value.encode(), Color(*tint, 255))
+            if not surface:
+                return
+            tex = texture(self.renderer, surface)
+            free_surface(surface)
+            if not tex:
+                return
+            w, h = I(), I()
+            query(tex, None, None, C.byref(w), C.byref(h))
+            self.textures[key] = tex, w.value, h.value
+            if len(self.textures) > 160:
+                _, (old, _, _) = self.textures.popitem(last=False)
+                destroy_texture(old)
+        self.textures.move_to_end(key)
+        tex, w, h = self.textures[key]
+        width = min(w, max_width) if max_width is not None else w
+        if align == "right":
+            x -= width
+        source = C.byref(Rect(0, 0, width, h)) if width < w else None
+        copy(self.renderer, tex, source, C.byref(Rect(x, y, width, h)))
+
+    def image(self, path, x, y, width, height, *, angle=0):
+        if path not in self.art:
+            self.art[path] = load_image(self.renderer, os.fsencode(path))
+            if len(self.art) > 24:
+                old = self.art.popitem(last=False)[1]
+                if old:
+                    destroy_texture(old)
+        self.art.move_to_end(path)
+        tex = self.art[path]
+        if tex:
+            bounds = C.byref(Rect(x, y, width, height))
+            if angle:
+                copy_rotated(self.renderer, tex, None, bounds, angle, None, 0)
+            else:
+                copy(self.renderer, tex, None, bounds)
+
+    def close(self):
+        for tex, _, _ in self.textures.values():
+            destroy_texture(tex)
+        for tex in self.art.values():
+            if tex:
+                destroy_texture(tex)
+        for f in self.fonts.values():
+            close_font(f)
+        for f in self.epic_fonts.values():
+            if f:
+                close_font(f)
+        destroy_renderer(self.renderer)
+        destroy_window(self.window)
+        TTF.TTF_Quit()
+        quit_sdl()
+

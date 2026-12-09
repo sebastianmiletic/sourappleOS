@@ -1,0 +1,52 @@
+"""Apply reversible, hardware-specific launch and layout settings."""
+
+import json
+from pathlib import Path
+import re
+from shutil import copy2
+
+backup = Path("/mnt/mmc/MUOS/development/before-sourapple")
+backup.mkdir(parents=True, exist_ok=True)
+
+
+def update(path, content):
+    if content == path.read_text():
+        return
+    original = backup / str(path).lstrip("/").replace("/", "_")
+    if not original.exists():
+        copy2(path, original)
+    candidate = path.with_suffix(path.suffix + ".sour-new")
+    candidate.write_text(content)
+    candidate.chmod(path.stat().st_mode & 0o777)
+    candidate.replace(path)
+
+
+drastic = Path("/opt/muos/share/emulator/drastic-trngaje")
+layout = drastic / "resources/bg/640x480/layout.json"
+settings = drastic / "resources/settings.json"
+if layout.exists() and settings.exists():
+    layouts = json.loads(re.sub(r",\s*([}\]])", r"\1", layout.read_text()))["layout"]
+    single = next(row for row in layouts if row["screen0_w"] == 0 and
+                  (row["screen1_w"], row["screen1_h"]) == (640, 480))
+    fields = json.loads(settings.read_text())
+    if fields.get("mode") != single["index"]:
+        fields["mode"] = single["index"]
+        update(settings, json.dumps(fields, indent=2) + "\n")
+
+panel = Path("/mnt/mmc/MUOS/theme/mugar/explorer/game-panel.py")
+for path, title, start in (
+    (Path("/opt/muos/script/launch/ext-ppsspp.sh"), "PPSSPP", './PPSSPP --pause-menu-exit "$FILE"'),
+    (drastic / "launch.sh", "Nintendo DS", './drastic "$1"'),
+):
+    if path.is_file() and panel.is_file():
+        original = path.read_text()
+        command = f'python3 "{panel}" "{title}" {start}'
+        if command not in original and original.splitlines().count(start) == 1:
+            update(path, original.replace("\n" + start + "\n", "\n" + command + "\n", 1))
+
+homebrew = Path("/mnt/mmc/ROMS/PSP/Minecraft PSP/EBOOT.PBP")
+psp = Path("/opt/muos/share/info/content/PSP")
+assignment = psp / homebrew.parent.name / "core.cfg"
+if homebrew.is_file() and (psp / "core.cfg").exists() and not assignment.exists():
+    assignment.parent.mkdir(parents=True, exist_ok=True)
+    copy2(psp / "core.cfg", assignment)
