@@ -1,4 +1,4 @@
-"""Decorative, non-operational Bruce-style menu for the Sharky Pro display demo."""
+"""Decorative, non-operational Bruce main-menu visual for Sharky Pro."""
 
 import math
 
@@ -6,13 +6,10 @@ import display as gfx
 
 
 PINK = (255, 100, 194)
-PINK_DIM = (117, 54, 99)
 INK = (8, 9, 17)
-PANEL = (15, 17, 30)
 TEXT = (255, 225, 244)
-MUTED = (171, 143, 169)
 
-# Labels and order follow the Bruce main menu. Selecting an item never launches a tool.
+# Order follows Bruce's MainMenu::begin(); selection is purely decorative.
 ENTRIES = (
     ("WiFi", "wifi"), ("BLE", "ble"), ("RF", "rf"), ("NRF24", "nrf"),
     ("LoRa", "lora"), ("FM", "fm"), ("IR", "ir"), ("Ethernet", "ethernet"),
@@ -26,7 +23,7 @@ class Sharky:
         self.screen = screen
         self.index = 0
         try:
-            for name, size in (("sharky", 18), ("sharky-title", 44)):
+            for name, size in (("sharky", 20), ("sharky-title", 44)):
                 if not screen.epic_fonts.get(name):
                     font = gfx.open_font(b"/opt/muos/share/font/internal/Micro Knight Plus.ttf", size)
                     if font:
@@ -44,109 +41,114 @@ class Sharky:
             self.index = (self.index - 1) % len(ENTRIES)
         elif key in ("down", "right"):
             self.index = (self.index + 1) % len(ENTRIES)
-        # A is deliberately a no-op: this screen is a visual demo, not a Bruce port.
+        # A/select is deliberately a no-op: this is not a Bruce firmware port.
         return True
 
     def draw(self):
         screen = self.screen
         name, symbol = ENTRIES[self.index]
         screen.box(0, 0, 640, 480, INK)
-        screen.box(14, 14, 612, 452, PINK_DIM, frame=True)
-        screen.box(18, 18, 604, 44, PANEL)
-        screen.box(18, 18, 604, 44, PINK, frame=True)
-        screen.text("BRUCE 1.0b", 29, 27, 20, PINK, face="sharky")
-        screen.text("40%", 547, 29, 17, TEXT, face="sharky")
-        self._battery(584, 27)
 
-        screen.box(40, 74, 560, 338, PANEL)
-        screen.box(40, 74, 560, 338, PINK, frame=True)
-        screen.text("Main Menu", 58, 87, 15, MUTED, face="sharky")
-        self._arrow(88, 236, -1)
-        self._arrow(552, 236, 1)
-        self._icon(symbol, 320, 216)
-        screen.text(name, 320 - screen.text_width(name, "sharky-title") // 2, 335, 32, TEXT, face="sharky-title")
+        # Bruce's main-menu display: a framed 16:9 canvas, status bar, carousel icon,
+        # side arrows and a pixel-font title. Black letterboxing suits the 4:3 handheld.
+        screen.box(16, 69, 608, 342, PINK, frame=True)
+        screen.text("BRUCE 1.0b", 28, 82, 20, PINK, face="sharky")
+        screen.text("40%", 516, 82, 20, TEXT, face="sharky")
+        self._battery(560, 80)
+        self._line(18, 126, 622, 126, PINK, 2)
 
-        # Static visual hints only; no menus, radios, networking, or device actions are wired.
-        screen.draw_line(58, 431, 582, 431, PINK_DIM)
-        screen.text("SHARKY PRO  /  UI DEMO", 30, 440, 13, MUTED)
-        screen.text(f"{self.index + 1:02d} / {len(ENTRIES):02d}", 610, 440, 13, MUTED, align="right")
+        self._arrow(58, 299, -1)
+        self._arrow(582, 299, 1)
+        self._icon(symbol, 320, 222)
+        title_width = screen.text_width(name, "sharky-title")
+        screen.text(name, 320 - title_width // 2, 362, 44, TEXT, face="sharky-title")
+
+    def _line(self, x1, y1, x2, y2, tint=PINK, width=5):
+        # SDL_RenderDrawLine is one pixel wide; Bruce's TFT strokes scale up with its UI.
+        dx, dy = x2 - x1, y2 - y1
+        length = max(1.0, math.hypot(dx, dy))
+        nx, ny = -dy / length, dx / length
+        for offset in range(-(width // 2), width // 2 + 1):
+            self.screen.draw_line(round(x1 + nx * offset), round(y1 + ny * offset),
+                                  round(x2 + nx * offset), round(y2 + ny * offset), tint)
 
     def _battery(self, x, y):
-        self.screen.box(x, y, 34, 17, TEXT, frame=True)
-        self.screen.box(x + 34, y + 5, 4, 7, TEXT)
-        self.screen.box(x + 3, y + 3, 12, 11, PINK)
+        self.screen.box(x, y, 48, 25, TEXT, frame=True)
+        self.screen.box(x + 48, y + 7, 5, 11, TEXT)
+        self.screen.box(x + 4, y + 4, 18, 17, PINK)
 
     def _arrow(self, x, y, direction):
-        screen = self.screen
-        dx = 8 * direction
-        screen.draw_line(x - dx, y - 14, x + dx, y, PINK)
-        screen.draw_line(x + dx, y, x - dx, y + 14, PINK)
+        dx = 10 * direction
+        self._line(x - dx, y - 15, x + dx, y, PINK, 5)
+        self._line(x + dx, y, x - dx, y + 15, PINK, 5)
 
     def _icon(self, name, cx, cy):
-        screen = self.screen
         if name == "wifi":
-            for radius in (28, 54, 80):
+            dot_y = cy + 34
+            for radius in (30, 62, 94):
                 points = []
                 for step in range(17):
                     angle = math.radians(225 + step * 90 / 16)
-                    points.append((round(cx + math.cos(angle) * radius), round(cy + math.sin(angle) * radius)))
+                    points.append((round(cx + math.cos(angle) * radius),
+                                   round(dot_y + math.sin(angle) * radius)))
                 for a, b in zip(points, points[1:]):
-                    screen.draw_line(*a, *b, PINK)
-            screen.box(cx - 6, cy + 27, 12, 12, PINK)
-        elif name in ("ble", "rf", "nrf", "lora", "ethernet", "gps", "rfid", "files", "scripts", "clock", "others", "wires", "fm", "ir", "config"):
+                    self._line(*a, *b, PINK, 5)
+            self.screen.box(cx - 7, dot_y - 7, 14, 14, PINK)
+        else:
             self._pixel_mark(name, cx, cy)
 
     def _pixel_mark(self, name, cx, cy):
-        screen = self.screen
         if name == "ble":
-            screen.draw_line(cx - 24, cy - 70, cx + 24, cy - 28, PINK)
-            screen.draw_line(cx + 24, cy - 28, cx - 24, cy + 14, PINK)
-            screen.draw_line(cx - 24, cy + 14, cx + 24, cy + 56, PINK)
-            screen.draw_line(cx + 24, cy + 56, cx, cy + 78, PINK)
-            screen.draw_line(cx, cy - 72, cx + 24, cy - 50, PINK)
-            screen.draw_line(cx + 24, cy - 50, cx - 24, cy - 8, PINK)
-            screen.draw_line(cx - 24, cy - 8, cx, cy + 14, PINK)
-            screen.draw_line(cx, cy - 72, cx, cy + 78, PINK)
+            points = ((cx, cy - 72), (cx + 25, cy - 50), (cx - 25, cy - 8),
+                      (cx + 25, cy + 35), (cx, cy + 62))
+            for a, b in zip(points, points[1:]):
+                self._line(*a, *b)
+            self._line(cx, cy - 72, cx, cy + 62)
+            self._line(cx, cy - 8, cx - 25, cy - 29)
         elif name == "clock":
-            screen.box(cx - 63, cy - 63, 126, 126, PINK, frame=True)
-            screen.draw_line(cx, cy - 38, cx, cy, PINK)
-            screen.draw_line(cx, cy, cx + 30, cy + 18, PINK)
+            self.screen.box(cx - 66, cy - 66, 132, 132, PINK, frame=True)
+            self._line(cx, cy - 40, cx, cy)
+            self._line(cx, cy, cx + 34, cy + 20)
         elif name in ("files", "scripts", "config", "others"):
-            screen.box(cx - 58, cy - 46, 116, 92, PINK, frame=True)
+            self.screen.box(cx - 65, cy - 50, 130, 100, PINK, frame=True)
             if name == "files":
-                screen.box(cx - 48, cy - 58, 54, 18, PINK)
+                self.screen.box(cx - 52, cy - 64, 61, 19, PINK)
             elif name == "scripts":
-                screen.text("$_", cx - screen.text_width("$_", "sharky-title") // 2, cy - 18, 32, PINK, face="sharky-title")
+                label = "$_"
+                width = self.screen.text_width(label, "sharky-title")
+                self.screen.text(label, cx - width // 2, cy - 23, 32, PINK, face="sharky-title")
             elif name == "config":
-                for offset in (-27, 0, 27):
-                    screen.draw_line(cx - 37, cy + offset, cx + 37, cy + offset, PINK)
-                    screen.box(cx + offset - 4, cy + offset - 4, 8, 8, PANEL, frame=True)
+                for offset in (-28, 0, 28):
+                    self._line(cx - 40, cy + offset, cx + 40, cy + offset)
+                    self.screen.box(cx + offset - 5, cy + offset - 5, 10, 10, INK, frame=True)
             else:
-                screen.box(cx - 19, cy - 19, 38, 38, PANEL, frame=True)
+                self.screen.box(cx - 20, cy - 20, 40, 40, INK, frame=True)
         elif name == "gps":
-            screen.draw_line(cx, cy - 75, cx + 54, cy, PINK)
-            screen.draw_line(cx + 54, cy, cx, cy + 75, PINK)
-            screen.draw_line(cx, cy + 75, cx - 54, cy, PINK)
-            screen.draw_line(cx - 54, cy, cx, cy - 75, PINK)
-            screen.box(cx - 8, cy - 8, 16, 16, PINK)
+            for a, b in (((cx, cy - 76), (cx + 56, cy)),
+                         ((cx + 56, cy), (cx, cy + 76)),
+                         ((cx, cy + 76), (cx - 56, cy)),
+                         ((cx - 56, cy), (cx, cy - 76))):
+                self._line(*a, *b)
+            self.screen.box(cx - 8, cy - 8, 16, 16, PINK)
         elif name == "rfid":
-            for inset in (0, 18, 36):
-                screen.box(cx - 62 + inset, cy - 62 + inset, 124 - inset * 2, 124 - inset * 2, PINK, frame=True)
-        elif name in ("rf", "nrf", "lora", "ethernet", "fm", "ir", "wires"):
-            screen.box(cx - 54, cy - 54, 108, 108, PINK, frame=True)
+            for inset in (0, 20, 40):
+                self.screen.box(cx - 68 + inset, cy - 68 + inset,
+                                136 - inset * 2, 136 - inset * 2, PINK, frame=True)
+        else:
+            self.screen.box(cx - 60, cy - 60, 120, 120, PINK, frame=True)
             if name in ("rf", "nrf", "lora", "ir"):
-                for radius in (17, 35, 53):
-                    screen.draw_line(cx - radius, cy, cx + radius, cy, PINK)
-                    screen.draw_line(cx, cy - radius, cx, cy + radius, PINK)
+                for radius in (20, 40, 60):
+                    self._line(cx - radius, cy, cx + radius, cy)
+                    self._line(cx, cy - radius, cx, cy + radius)
             elif name == "ethernet":
-                screen.box(cx - 25, cy - 20, 50, 54, PANEL, frame=True)
-                for offset in (-14, 0, 14):
-                    screen.draw_line(cx + offset, cy - 20, cx + offset, cy - 43, PINK)
+                self.screen.box(cx - 28, cy - 25, 56, 60, INK, frame=True)
+                for offset in (-16, 0, 16):
+                    self._line(cx + offset, cy - 25, cx + offset, cy - 50)
             elif name == "fm":
-                screen.draw_line(cx - 36, cy - 40, cx - 36, cy + 40, PINK)
-                screen.draw_line(cx - 36, cy - 40, cx + 33, cy - 24, PINK)
-                screen.box(cx + 23, cy - 26, 12, 55, PINK)
-                screen.box(cx - 45, cy + 30, 18, 18, PINK)
-            else:
-                screen.draw_line(cx - 35, cy + 35, cx + 35, cy - 35, PINK)
-                screen.draw_line(cx - 25, cy + 45, cx + 45, cy - 25, PINK)
+                self._line(cx - 40, cy - 45, cx - 40, cy + 45)
+                self._line(cx - 40, cy - 45, cx + 38, cy - 27)
+                self.screen.box(cx + 28, cy - 30, 13, 58, PINK)
+                self.screen.box(cx - 50, cy + 33, 20, 20, PINK)
+            elif name == "wires":
+                self._line(cx - 40, cy + 40, cx + 40, cy - 40)
+                self._line(cx - 30, cy + 52, cx + 52, cy - 30)
