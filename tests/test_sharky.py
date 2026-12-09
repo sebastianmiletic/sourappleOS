@@ -15,18 +15,19 @@ spec.loader.exec_module(sharky)
 class FakeScreen:
     def __init__(self):
         self.epic_fonts = {}
+        self.operations = []
 
     def box(self, *args, **kwargs):
-        pass
+        self.operations.append(("box", args, kwargs))
 
     def text(self, *args, **kwargs):
-        pass
+        self.operations.append(("text", args, kwargs))
 
     def text_width(self, value, face):
         return len(value) * 10
 
     def draw_line(self, *args, **kwargs):
-        pass
+        self.operations.append(("line", args, kwargs))
 
 
 class SharkyUiOnlyTests(unittest.TestCase):
@@ -50,7 +51,21 @@ class SharkyUiOnlyTests(unittest.TestCase):
     def test_every_menu_item_draws_as_a_static_mock(self):
         for index in range(len(sharky.ENTRIES)):
             self.menu.index = index
+            self.screen.operations.clear()
             self.menu.draw()
+            self.assertTrue(self.screen.operations, sharky.ENTRIES[index][0])
+            self.assertIn(("text",), {(operation[0],) for operation in self.screen.operations})
+            self.assertIn(("box",), {(operation[0],) for operation in self.screen.operations})
+            labels = [operation[1][0] for operation in self.screen.operations if operation[0] == "text"]
+            self.assertIn(sharky.ENTRIES[index][0], labels)
+
+    def test_selection_only_changes_highlight_and_never_calls_device_actions(self):
+        self.menu.handle("right")
+        selected = self.menu.index
+        self.menu.handle("select")
+        self.menu.handle("a")
+        self.assertEqual(self.menu.index, selected)
+        self.assertEqual(set(vars(self.menu)), {"screen", "index"})
 
 
 if __name__ == "__main__":
