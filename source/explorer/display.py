@@ -37,6 +37,9 @@ init = api(SDL, "SDL_Init", I, U)
 window = api(SDL, "SDL_CreateWindow", P, S, I, I, I, I, U)
 renderer = api(SDL, "SDL_CreateRenderer", P, P, I, U)
 logical = api(SDL, "SDL_RenderSetLogicalSize", I, P, I, I)
+surface_rgb = api(SDL, "SDL_CreateRGBSurface", P, U, I, I, I, U, U, U, U)
+software = api(SDL, "SDL_CreateSoftwareRenderer", P, P)
+set_hint = api(SDL, "SDL_SetHint", I, S, S)
 color = api(SDL, "SDL_SetRenderDrawColor", I, P, B, B, B, B)
 rect = api(SDL, "SDL_RenderFillRect", I, P, C.POINTER(Rect))
 outline = api(SDL, "SDL_RenderDrawRect", I, P, C.POINTER(Rect))
@@ -130,13 +133,20 @@ def temperatures():
 
 
 class Display:
-    def __init__(self):
-        if init(0x20 | 0x2000) < 0 or TTF.TTF_Init() < 0:
+    def __init__(self, *, offscreen=False):
+        self.window = self.surface = None
+        if offscreen:
+            set_hint(b"SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", b"1")
+        if init(0x2000 | (0 if offscreen else 0x20)) < 0 or TTF.TTF_Init() < 0:
             raise RuntimeError(error())
-        self.window = window(b"WaveOS", 0, 0, 640, 480, 0x1 | 0x4)
-        self.renderer = renderer(self.window, -1, 0x6) if self.window else None
-        if not self.renderer and self.window:
-            self.renderer = renderer(self.window, -1, 1)
+        if offscreen:
+            self.surface = surface_rgb(0, 640, 480, 32, 0xff0000, 0x00ff00, 0x0000ff, 0)
+            self.renderer = software(self.surface) if self.surface else None
+        else:
+            self.window = window(b"sourappleOS", 0, 0, 640, 480, 0x1 | 0x4)
+            self.renderer = renderer(self.window, -1, 0x6) if self.window else None
+            if not self.renderer and self.window:
+                self.renderer = renderer(self.window, -1, 1)
         if not self.renderer:
             raise RuntimeError(error())
         logical(self.renderer, 640, 480)
@@ -222,7 +232,9 @@ class Display:
             if f:
                 close_font(f)
         destroy_renderer(self.renderer)
-        destroy_window(self.window)
+        if self.window:
+            destroy_window(self.window)
+        if self.surface:
+            free_surface(self.surface)
         TTF.TTF_Quit()
         quit_sdl()
-

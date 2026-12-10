@@ -6,7 +6,7 @@ sourappleOS is the Mugar-based theme and launcher for the RG35XX Pro running Mus
 
 1. Verify the image with the published MustardOS checksum. From this folder, run `shasum -a 256 -c SHA256SUMS` to check the files against the saved build checksums.
 2. Flash the compressed RG35XX Pro image in `base/` to the new card using an imaging tool. Let MustardOS finish its first boot and storage setup.
-3. Enable SSH in MustardOS and connect the Mac and handheld to the same network. Run `./restore.sh root@HANDHELD_IP` on the Mac, then reboot the handheld.
+3. Enable SSH in MustardOS and connect the Mac and handheld to the same network. Run `./restore.sh root@HANDHELD_IP` and then `./update-handheld.sh root@HANDHELD_IP` on the Mac. Reboot the handheld when both finish.
 4. Open Codex from Mustard Terminal. A new card needs its own Codex sign-in. Wave Terminal provides a separate local shell and uses your SSH configuration for future VM access.
 
 `restore.sh` checks the device and OS build, verifies the overlay and backs up the files it replaces. It does not flash or repartition the card. The official base image and the overlay are separate files. The repository contains source and the branding assets. The local build directory holds the firmware image, archives and private verification receipt.
@@ -39,6 +39,8 @@ python3 /mnt/mmc/MUOS/theme/mugar/explorer/balatro/install-menu.py
 Build the launcher at the MustardOS revision listed above using `source/build-launcher.sh`. Run `python3 source/stage-sourapple.py STAGING_DIRECTORY` with Pillow installed and archive its contents as `SourAppleOS-update.tar.gz`. Run `./update-handheld.sh root@HANDHELD_IP` from this directory. The staged update backs up each file it replaces and leaves the game library, saves, and Home layout on the card.
 
 ## Current build notes
+
+The game panel draws directly into a supported 640 × 480 framebuffer. PPSSPP was tested opening the overlay and resuming emulation with B. This build also hooks DraStic and the Pickles launch scripts. Pickles and the latest DraStic changes still need physical replay tests. The native pause menus remain available.
 
 The supplied Apple artwork is in `assets/sourapple.jpg`. Home shows the pixel logo and the bootloader uses the matching full-screen artwork. The update includes it as the 640×480 DVD screensaver image and selects the DVD saver while keeping a backup of the previous power setting.
 

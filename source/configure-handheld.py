@@ -49,6 +49,16 @@ for path, title, start in (
         if command not in original and original.splitlines().count(start) == 1:
             update(path, original.replace("\n" + start + "\n", "\n" + command + "\n", 1))
 
+# Pickles has a separate launcher for each special-purpose core. Keep its
+# arguments, environment and normal save/exit handling intact.
+for path in sorted(Path("/opt/muos/script/launch").glob("mu-*.sh")):
+    if not panel.is_file():
+        break
+    original = path.read_text()
+    command = f'python3 "{panel}" "Pickles" /opt/muos/frontend/module/muxretro'
+    native = r"(?m)^([\t ]*)/opt/muos/frontend/module/muxretro(?=\s)"
+    update(path, re.sub(native, lambda line: line[1] + command, original))
+
 homebrew = Path("/mnt/mmc/ROMS/PSP/Minecraft PSP/EBOOT.PBP")
 psp = Path("/opt/muos/share/info/content/PSP")
 assignment = psp / homebrew.parent.name / "core.cfg"

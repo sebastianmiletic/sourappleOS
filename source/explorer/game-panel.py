@@ -16,7 +16,7 @@ from browse import HomeInput
 ROOT = Path(__file__).resolve().parent
 SYSTEM = Path("/sys/class/graphics/fb0")
 ART = ROOT.parent / "quick-icons"
-BUTTONS = {0: "select", 1: "back", 5: "home", 9: "tab", 10: "tab",
+BUTTONS = {0: "select", 1: "back", 5: "home", 9: "prev_tab", 10: "next_tab",
            11: "up", 12: "down", 13: "left", 14: "right"}
 CONTROLS = (("Volume", "volume"), ("Brightness", "brightness"), ("Low power", "power"),
             ("Previous track", "music"), ("Play or pause", "music"), ("Next track", "music"))
@@ -40,11 +40,11 @@ def snapshot(path):
 
 def gauge(screen, y, icon, label, value, amount):
     screen.image(ART / (icon + ".png"), 21, y, 24, 24)
-    screen.text(label, 56, y + 2, 17)
-    screen.text(value, 171, y + 3, 15, align="right")
-    screen.box(186, y + 10, 166, 7, (45, 50, 64))
+    screen.text(label, 54, y + 3, 15, max_width=86)
+    screen.text(value, 197, y + 3, 15, align="right", max_width=58)
+    screen.box(210, y + 10, 142, 7, (45, 50, 64))
     if amount > 0:
-        screen.box(186, y + 10, int(166 * min(100, amount) / 100), 7, (149, 159, 187))
+        screen.box(210, y + 10, int(142 * min(100, amount) / 100), 7, (149, 159, 187))
 
 
 def number(path):
@@ -54,8 +54,7 @@ def number(path):
 
 def panel(frame, emulator):
     # Draw off-screen. A second fbcon window would switch the emulator's display mode.
-    os.environ["SDL_VIDEODRIVER"] = "dummy"
-    screen = gfx.Display()
+    screen = gfx.Display(offscreen=True)
     pixel_format = gfx.api(gfx.SDL, "SDL_MasksToPixelFormatEnum", gfx.U, gfx.I, gfx.U, gfx.U, gfx.U, gfx.U)
     read_pixels = gfx.api(gfx.SDL, "SDL_RenderReadPixels", gfx.I, gfx.P, gfx.P, gfx.U, gfx.P, gfx.I)
     stride = int((SYSTEM / "stride").read_text())
@@ -67,7 +66,6 @@ def panel(frame, emulator):
     original = os.pread(fb, stride * 480, position)
     pixels = (gfx.B * (stride * 480))()
     format_id = pixel_format(32, 0xff0000, 0x00ff00, 0x0000ff, 0)
-    control = HomeInput()
     controllers = [gfx.controller_open(i) for i in range(gfx.controllers()) if gfx.is_controller(i)]
     tab = selection = 0
     running = dirty = True
@@ -85,8 +83,8 @@ def panel(frame, emulator):
                 if code == 0x100 or key == "back" or key == "home" and time.monotonic() > can_close:
                     running = False
                     break
-                if key == "tab":
-                    tab = (tab + 1) % 3
+                if key in ("prev_tab", "next_tab"):
+                    tab = (tab + (1 if key == "next_tab" else -1)) % 3
                 elif tab == 2 and key == "select":
                     running = False
                 elif key in ("up", "down") and tab == 1:
@@ -167,8 +165,6 @@ def panel(frame, emulator):
             os.pwrite(fb, original, position)
         finally:
             os.close(fb)
-        if control.fd is not None:
-            os.close(control.fd)
         for handle in controllers:
             if handle:
                 gfx.controller_close(handle)
@@ -190,10 +186,13 @@ def monitor(emulator, argv):
             last_press = None
             if child.poll() is not None:
                 return
+            # Check before freezing so an unsupported video mode cannot stall play.
+            if gfx.read(SYSTEM / "bits_per_pixel") != "32" or gfx.read(SYSTEM / "stride") != "2560":
+                return
             with tempfile.TemporaryDirectory(prefix="sourapple-panel-") as temp:
                 frame = Path(temp) / "screen.bmp"
-                os.kill(child.pid, signal.SIGSTOP)
                 try:
+                    child.send_signal(signal.SIGSTOP)
                     snapshot(frame)
                     environment = os.environ.copy()
                     environment.pop("LD_LIBRARY_PATH", None)
@@ -201,9 +200,10 @@ def monitor(emulator, argv):
                     with open("/tmp/sourapple-game-panel.log", "a") as log:
                         subprocess.run([sys.executable, __file__, "--panel", str(frame), emulator],
                                        env=environment, stderr=log, check=False)
+                except OSError as error:
+                    print(f"Game overlay unavailable: {error}", file=sys.stderr)
                 finally:
-                    if child.poll() is None:
-                        os.kill(child.pid, signal.SIGCONT)
+                    child.send_signal(signal.SIGCONT)
 
     gesture = Gesture()
     try:
