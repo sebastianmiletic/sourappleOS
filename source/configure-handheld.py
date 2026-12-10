@@ -65,3 +65,32 @@ assignment = psp / homebrew.parent.name / "core.cfg"
 if homebrew.is_file() and (psp / "core.cfg").exists() and not assignment.exists():
     assignment.parent.mkdir(parents=True, exist_ok=True)
     copy2(psp / "core.cfg", assignment)
+
+# muxfrontend can switch from Home into native modules without relaunching.
+# Wrap the native process once and let Home handle its own shortcuts.
+boot = Path("/opt/muos/script/var/boot.sh")
+if boot.is_file() and panel.is_file():
+    original = boot.read_text()
+    native = r'(?m)^([ \t]*)("(?:/opt/muos/frontend/(?:module/)?|\$MUOS_FRONTEND_DIR/)\$MODULE" "\$@")$'
+    def wrap_native(match):
+        indent, invoke = match.groups()
+        return (
+            f'{indent}if command -v RUN_SOUR_PANEL >/dev/null 2>&1 && [ "$MODULE" = muxfrontend ]; then\n'
+            f'{indent}\tRUN_SOUR_PANEL "muOS menu" {invoke}\n'
+            f'{indent}else\n{indent}\t{invoke}\n{indent}fi'
+        )
+    if 'RUN_SOUR_PANEL "muOS menu"' not in original:
+        update(boot, re.sub(native, wrap_native, original, count=1))
+
+if boot.is_file() and panel.is_file():
+    original = boot.read_text()
+    preloaded = (r'(?m)^([ \t]*)LD_PRELOAD=(/opt/muos/frontend/custom/libmugar-launch\.so) '
+                 + re.escape(chr(92)) + r'\n[ \t]*("[^"\n]+/\$MODULE" "\$@") \|\|$')
+    def wrap_preloaded(match):
+        indent, library, invoke = match.groups()
+        return (
+            f'{indent}if command -v RUN_SOUR_PANEL >/dev/null 2>&1; then\n'
+            f'{indent}\tRUN_SOUR_PANEL "muOS menu" env LD_PRELOAD={library} {invoke}\n'
+            f'{indent}else\n{indent}\tenv LD_PRELOAD={library} {invoke}\n{indent}fi ||'
+        )
+    update(boot, re.sub(preloaded, wrap_preloaded, original, count=1))

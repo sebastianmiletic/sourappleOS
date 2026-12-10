@@ -23,6 +23,7 @@ class HomeCustomizeTests(unittest.TestCase):
         self.home = Path(self.temp.name) / "home-slide"
         (self.home / "wallpapers").mkdir(parents=True)
         customize.HOME = self.home
+        customize.EDITOR_FOCUS = Path(self.temp.name) / "focus"
 
     def tearDown(self):
         self.temp.cleanup()
@@ -73,6 +74,18 @@ class HomeCustomizeTests(unittest.TestCase):
         self.assertIn("header-left 7 2\n", saved)
         self.assertIn("header-center 1\n", saved)
         self.assertIn("header-right 8\n", saved)
+
+    def test_old_default_header_and_active_tile_match_home(self):
+        (self.home / "layout.txt").write_text(
+            "version 2\norder 2 0 1 3 9 5 6 7 8\nwall -\ncolor 152e46\nstyle 2\nfont 2\nheader -1 -1 -1\n"
+        )
+        customize.EDITOR_FOCUS.write_text("0")
+        editor = self.editor()
+        self.assertEqual(editor.header_values(), [[7], [1], [8]])
+        self.assertEqual(editor.tile, 1)
+        self.assertEqual(editor.color, "152e46")
+        self.assertTrue(editor.save())
+        self.assertIn("color 152e46\n", (self.home / "layout.txt").read_text())
 
     def test_wifi_picker_is_multi_select(self):
         editor = self.editor()

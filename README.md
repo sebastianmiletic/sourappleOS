@@ -40,7 +40,7 @@ Build the launcher at the MustardOS revision listed above using `source/build-la
 
 ## Current build notes
 
-The game panel draws directly into a supported 640 × 480 framebuffer. PPSSPP was tested opening the overlay and resuming emulation with B. This build also hooks DraStic and the Pickles launch scripts. Pickles and the latest DraStic changes still need physical replay tests. The native pause menus remain available.
+The installed app and game launchers share the double-Home panel on the handheld framebuffer. Balatro retains its own Mods tab. In the shared panel, L1/R1 change tabs and B resumes. The shared panel requires the 640 × 480 32-bit handheld display. DraStic defaults to a single full-size screen. Press R2 to switch screens when a DS title needs the touch display.
 
 The supplied Apple artwork is in `assets/sourapple.jpg`. Home shows the pixel logo and the bootloader uses the matching full-screen artwork. The update includes it as the 640×480 DVD screensaver image and selects the DVD saver while keeping a backup of the previous power setting.
 

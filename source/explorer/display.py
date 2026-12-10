@@ -39,7 +39,6 @@ renderer = api(SDL, "SDL_CreateRenderer", P, P, I, U)
 logical = api(SDL, "SDL_RenderSetLogicalSize", I, P, I, I)
 surface_rgb = api(SDL, "SDL_CreateRGBSurface", P, U, I, I, I, U, U, U, U)
 software = api(SDL, "SDL_CreateSoftwareRenderer", P, P)
-set_hint = api(SDL, "SDL_SetHint", I, S, S)
 color = api(SDL, "SDL_SetRenderDrawColor", I, P, B, B, B, B)
 rect = api(SDL, "SDL_RenderFillRect", I, P, C.POINTER(Rect))
 outline = api(SDL, "SDL_RenderDrawRect", I, P, C.POINTER(Rect))
@@ -135,9 +134,7 @@ def temperatures():
 class Display:
     def __init__(self, *, offscreen=False):
         self.window = self.surface = None
-        if offscreen:
-            set_hint(b"SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", b"1")
-        if init(0x2000 | (0 if offscreen else 0x20)) < 0 or TTF.TTF_Init() < 0:
+        if init(0 if offscreen else 0x2020) < 0 or TTF.TTF_Init() < 0:
             raise RuntimeError(error())
         if offscreen:
             self.surface = surface_rgb(0, 640, 480, 32, 0xff0000, 0x00ff00, 0x0000ff, 0)
@@ -172,6 +169,17 @@ class Display:
     def draw_line(self, x1, y1, x2, y2, tint):
         color(self.renderer, *tint, 255)
         line(self.renderer, x1, y1, x2, y2)
+
+    def font_face(self, path, size):
+        key = (path, size)
+        if key not in self.epic_fonts:
+            self.epic_fonts[key] = open_font(os.fsencode(path), size)
+        return key if self.epic_fonts[key] else None
+
+    def text_width_for(self, value, size, face=None):
+        width = I()
+        size_text(self.epic_fonts.get(face) or self.fonts[size], value.encode(), C.byref(width), None)
+        return width.value
 
     def text_width(self, value, face):
         width = I()

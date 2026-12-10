@@ -1,5 +1,6 @@
 """Show a controller overlay over a frozen frame, then resume the owned emulator."""
 
+import fcntl
 import os
 from pathlib import Path
 import select
@@ -16,8 +17,10 @@ from browse import HomeInput
 ROOT = Path(__file__).resolve().parent
 SYSTEM = Path("/sys/class/graphics/fb0")
 ART = ROOT.parent / "quick-icons"
-BUTTONS = {0: "select", 1: "back", 5: "home", 9: "prev_tab", 10: "next_tab",
-           11: "up", 12: "down", 13: "left", 14: "right"}
+BUTTONS = {304: "select", 305: "back", 310: "prev_tab", 311: "next_tab", 316: "home",
+           544: "up", 545: "down", 546: "left", 547: "right"}
+GRAB_INPUT = 0x40044590  # EVIOCGRAB on aarch64 Linux
+HAT = {16: ("left", "right"), 17: ("up", "down")}
 CONTROLS = (("Volume", "volume"), ("Brightness", "brightness"), ("Low power", "power"),
             ("Previous track", "music"), ("Play or pause", "music"), ("Next track", "music"))
 
@@ -66,10 +69,20 @@ def panel(frame, emulator):
     original = os.pread(fb, stride * 480, position)
     pixels = (gfx.B * (stride * 480))()
     format_id = pixel_format(32, 0xff0000, 0x00ff00, 0x0000ff, 0)
-    controllers = [gfx.controller_open(i) for i in range(gfx.controllers()) if gfx.is_controller(i)]
+    controller = HomeInput()
+    if controller.fd is None:
+        screen.close()
+        os.close(fb)
+        return
+    try:
+        fcntl.ioctl(controller.fd, GRAB_INPUT, 1)
+    except OSError:
+        os.close(controller.fd)
+        screen.close()
+        os.close(fb)
+        return
     tab = selection = 0
     running = dirty = True
-    event = (gfx.B * 64)()
     job = None
     previous_cpu = gfx.cpu_sample()
     cpu = 0
@@ -77,16 +90,23 @@ def panel(frame, emulator):
     can_close = time.monotonic() + .32
     try:
         while running:
-            while gfx.poll(gfx.C.byref(event)):
-                code = gfx.U.from_buffer(event).value
-                key = BUTTONS.get(event[12]) if code == 0x651 else None
-                if code == 0x100 or key == "back" or key == "home" and time.monotonic() > can_close:
-                    running = False
-                    break
+            ready = select.select([controller.fd], [], [], .06)[0]
+            data = os.read(controller.fd, controller.event.size * 32) if ready else b""
+            for _, _, kind, code, value in controller.event.iter_unpack(data):
+                key = None
+                if kind == 1:
+                    mapped = BUTTONS.get(code)
+                    # Leave on release so the resumed app never sees a stray Back.
+                    if value == 0 and (mapped == "back" or (mapped == "select" and tab == 2)
+                                       or (mapped == "home" and time.monotonic() > can_close)):
+                        running = False
+                        break
+                    if value == 1:
+                        key = mapped
+                elif kind == 3 and code in HAT and value:
+                    key = HAT[code][value > 0]
                 if key in ("prev_tab", "next_tab"):
                     tab = (tab + (1 if key == "next_tab" else -1)) % 3
-                elif tab == 2 and key == "select":
-                    running = False
                 elif key in ("up", "down") and tab == 1:
                     selection = (selection + (-1 if key == "up" else 1)) % len(CONTROLS)
                 elif key in ("select", "left", "right") and tab == 1 and (job is None or job.poll() is not None):
@@ -159,20 +179,28 @@ def panel(frame, emulator):
                     raise RuntimeError(gfx.error())
                 os.pwrite(fb, pixels, position)
                 dirty = False
-            time.sleep(.025)
     finally:
         try:
             os.pwrite(fb, original, position)
         finally:
             os.close(fb)
-        for handle in controllers:
-            if handle:
-                gfx.controller_close(handle)
+        os.close(controller.fd)
         screen.close()
 
 
 def monitor(emulator, argv):
-    child = subprocess.Popen(argv)
+    # The native content loader and its emulator-specific launch scripts can be nested.
+    # Let the outer launch own the controller gesture exactly once.
+    if os.environ.get("SOURAPPLE_PANEL_OWNER"):
+        return subprocess.call(argv)
+    environment = dict(os.environ, SOURAPPLE_PANEL_OWNER="1")
+    child = subprocess.Popen(argv, env=environment, process_group=0)
+
+    def group_signal(sig):
+        try:
+            os.killpg(child.pid, sig)
+        except ProcessLookupError:
+            pass
     keys = HomeInput()
     last_press = None
 
@@ -186,13 +214,17 @@ def monitor(emulator, argv):
             last_press = None
             if child.poll() is not None:
                 return
+            if emulator == "muOS menu" and gfx.read(Path(f"/proc/{child.pid}/comm")) in {
+                "muxlaunch", "muxpass", "muxpasscfg", "muxnetprofile", "muxnetproxy", "muxwebcode"
+            }:
+                return
             # Check before freezing so an unsupported video mode cannot stall play.
             if gfx.read(SYSTEM / "bits_per_pixel") != "32" or gfx.read(SYSTEM / "stride") != "2560":
                 return
             with tempfile.TemporaryDirectory(prefix="sourapple-panel-") as temp:
                 frame = Path(temp) / "screen.bmp"
                 try:
-                    child.send_signal(signal.SIGSTOP)
+                    group_signal(signal.SIGSTOP)
                     snapshot(frame)
                     environment = os.environ.copy()
                     environment.pop("LD_LIBRARY_PATH", None)
@@ -203,7 +235,7 @@ def monitor(emulator, argv):
                 except OSError as error:
                     print(f"Game overlay unavailable: {error}", file=sys.stderr)
                 finally:
-                    child.send_signal(signal.SIGCONT)
+                    group_signal(signal.SIGCONT)
 
     gesture = Gesture()
     try:
@@ -214,8 +246,7 @@ def monitor(emulator, argv):
             else:
                 return child.wait()
     except KeyboardInterrupt:
-        if child.poll() is None:
-            child.terminate()
+        group_signal(signal.SIGTERM)
         return child.wait()
     finally:
         if keys.fd is not None:

@@ -20,10 +20,13 @@ ICONS = ("Clear region", "Clock", "Wi-Fi signal", "Battery icon", "Bluetooth", "
 DEFAULT_HEADER = [[7], [1], [8]]
 HEADER_KEYS = ("header-left", "header-center", "header-right")
 USER_ART = Path("/mnt/mmc/MUOS/wallpapers")
+EDITOR_FOCUS = Path("/run/muos/sourapple-editor-focus")
 STYLES = ("Classic", "Compact", "Bright neighbours", "Single card", "Compact bright")
 HEADER_ART = ("empty", "clock", "wifi-3", "battery", "bluetooth", "title", "battery", "apple", "battery")
 FONTS = ("Theme", "Noto Sans", "Departure Mono", "Micro Knight", "Orbitron", "EB Garamond",
          "Comic Relief", "Atkinson")
+FONT_FILES = ("Noto Sans", "Noto Sans", "Departure Mono", "Micro Knight Plus", "Orbitron",
+              "EB Garamond", "Comic Relief", "Atkinson Hyperlegible")
 FONT_SIZES = ("Theme default", "12 px", "14 px", "16 px", "18 px", "20 px", "22 px", "24 px", "28 px", "32 px")
 FONT_SIZE_VALUES = (0, 12, 14, 16, 18, 20, 22, 24, 28, 32)
 OPTIONS = ("Wallpaper", "Tile style", "Font style", "Font size")
@@ -43,6 +46,7 @@ class Customize:
         self.wallpapers = ["-", *sorted(p.name for p in (HOME / "wallpapers").glob("wall-*.png"))]
         self.wall = "-"
         self.style = self.font = self.font_size = 0
+        self.color = "232323"
         self.message = ""
         self.capacity = gfx.battery()
         try:
@@ -65,7 +69,11 @@ class Customize:
                     values = [] if fields[key] in ("", "-") else list(map(int, fields[key].split()))
                     self.header[index] = [item for item in dict.fromkeys(values) if 1 <= item < len(ICONS)][:4]
                     self.header_custom = True
-            self.wall = fields["wall"] if fields["wall"] in self.wallpapers else "-"
+            self.wall = fields.get("wall", "-")
+            if self.wall not in self.wallpapers:
+                self.wall = "-"
+            if re.fullmatch(r"[0-9a-fA-F]{6}", fields.get("color", "")):
+                self.color = fields["color"]
             self.style = int(fields.get("style", "0")) % len(STYLES)
             self.font = int(fields.get("font", "0")) % len(FONTS)
             self.font_size = int(fields.get("font_size", "0"))
@@ -73,6 +81,18 @@ class Customize:
                 self.font_size = 0
         except (OSError, KeyError, ValueError):
             pass
+        try:
+            active_tile = int(EDITOR_FOCUS.read_text())
+            self.tile = self.order.index(active_tile)
+        except (OSError, ValueError):
+            pass
+
+    def preview_font(self):
+        size = self.font_size or 20
+        if self.font == 0 and not self.font_size:
+            return None
+        path = Path("/opt/muos/share/font/internal") / (FONT_FILES[self.font] + ".ttf")
+        return self.screen.font_face(path, size)
 
     def animating(self):
         return self.row == 1 and self.popup is None
@@ -81,7 +101,7 @@ class Customize:
         temporary = HOME / "layout.txt.new"
         payload = (
             "version 3\norder " + " ".join(map(str, self.order)) + "\n"
-            + f"wall {self.wall}\nstyle {self.style}\nfont {self.font}\nfont_size {self.font_size}\n"
+            + f"wall {self.wall}\ncolor {self.color}\nstyle {self.style}\nfont {self.font}\nfont_size {self.font_size}\n"
             + "".join(f"{key} {' '.join(map(str, group)) if group else '-'}\n"
                      for key, group in zip(HEADER_KEYS, self.header))
         )
@@ -91,6 +111,10 @@ class Customize:
                 file.flush()
                 os.fsync(file.fileno())
             temporary.replace(HOME / "layout.txt")
+            try:
+                EDITOR_FOCUS.write_text(str(self.order[self.tile]))
+            except OSError:
+                pass
             return True
         except OSError:
             self.message = "Could not save layout"
@@ -240,24 +264,38 @@ class Customize:
     def draw(self):
         screen = self.screen
         wallpaper = self.wallpapers[self.choice] if self.popup == OPTIONS[0] else self.wall
-        screen.box(0, 0, 640, 480, (35, 35, 35))
+        tint = tuple(bytes.fromhex(self.color))
+        screen.box(0, 0, 640, 480, tint)
         if wallpaper != "-":
             screen.image(HOME / "wallpapers" / wallpaper, 0, 0, 640, 480)
         for region, values in enumerate(self.header_values()):
-            x = (15, 244, 475)[region]
+            left = (14, 228, 443)[region]
             if self.row == 0 and region == self.header_slot:
-                screen.box(x - 4, 5, 183, 42, (105, 192, 227), frame=True)
-            if not values:
-                self.draw_icon(0, x + 4, 11)
-                screen.text("Add items", x + 36, 14, 15)
-                continue
-            for item, value in enumerate(values[:4]):
-                icon_x = x + 4 + item * 34
-                self.draw_icon(value, icon_x, 11)
-                label = {1: time.strftime("%I:%M %p").lstrip("0"),
-                         5: "sourappleOS", 6: f"{self.capacity or 0}%", 8: f"{self.capacity or 0}%"}.get(value, "")
-                if label and item == len(values) - 1:
-                    screen.text(label, icon_x + 28, 15, 13, max_width=110)
+                screen.box(left, 5, 183, 42, (105, 192, 227), frame=True)
+            if not values and self.row == 0 and region == self.header_slot:
+                screen.text("Add items", left + 12, 12, 15)
+            clock_formats = ("%I:%M %p", "%H:%M", "%d/%m %I:%M %p", "%d/%m %H:%M",
+                             "%m/%d %I:%M %p", "%m/%d %H:%M")
+            notation = gfx.read("/opt/muos/config/clock/notation", "0")
+            clock_index = int(notation) if notation.isdecimal() else 0
+            clock_format = (clock_formats[clock_index] if clock_index < len(clock_formats)
+                            else gfx.read("/opt/muos/config/clock/custom", "%I:%M %p"))
+            labels = {1: time.strftime(clock_format), 5: "sourappleOS",
+                      6: f"{self.capacity or 0}%"}
+            widgets = [item for value in values for item in ((3, 6) if value == 8 else (value,))]
+            face = self.preview_font()
+            size = 20
+            widths = [screen.text_width_for(labels[v], size, face) if v in labels else (44 if v == 7 else 26)
+                      for v in widgets]
+            total = min(183, sum(widths) + 4 * max(0, len(widths) - 1))
+            x = left + (0 if region == 0 else (183 - total) // (2 if region == 1 else 1))
+            for value, width in zip(widgets, widths):
+                if value in labels:
+                    if x < left + 183:
+                        screen.text(labels[value], x, 9, size, face=face, max_width=left + 183 - x)
+                elif x + width <= left + 183:
+                    self.draw_icon(value, x, 9)
+                x += width + 4
         phase = time.monotonic() * 13
         for offset in ((0,) if self.style == 3 else (-1, 1, 0)):
             index = self.tile + offset
@@ -266,7 +304,7 @@ class Customize:
                 width, height = (166, 217) if offset else ((230, 302) if self.style in (1, 4) else (268, 352))
                 x = 320 + offset * (177 if self.style in (1, 4) else 206) - width // 2
                 angle = math.sin(phase + index * 1.7) * (2.3 if offset else 1.6)
-                screen.image(HOME / f"{ART[self.order[index]]}{suffix}.png", x, 230 - height // 2,
+                screen.image(HOME / f"{ART[self.order[index]]}{suffix}.png", x, 240 - height // 2,
                              width, height, angle=angle)
         for i, name in enumerate(OPTIONS):
             x = 18 + i * 153

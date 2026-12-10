@@ -18,12 +18,25 @@ AUDIO_RESTORE_ASYNC=0
 [ "$AUDIO_READY" = 0 ] && AUDIO_RESTORE_ASYNC=1
 export AUDIO_RESTORE_ASYNC
 
+RUN_SOUR_PANEL() {
+    sour_panel=/mnt/mmc/MUOS/theme/mugar/explorer/game-panel.py
+    if [ -r "$sour_panel" ] && [ "$(GET_VAR config theme/active)" = mugar ] && ! IN_SAFE_MODE; then
+        python3 "$sour_panel" "$@"
+    else
+        shift
+        "$@"
+    fi
+}
+
 RUN_CONTENT_LOADER() {
 	[ -s "$ROM_GO" ] || return 0
 
 	while [ -s "$ROM_GO" ]; do
 		LOG_INFO "$0" 0 "FRONTEND" "Content loader triggered"
-		/opt/muos/script/mux/launch.sh
+		case "$(sed -n '9p' "$ROM_GO")" in
+			[Bb]alatro.sh) /opt/muos/script/mux/launch.sh ;; # Balatro has its own Mods and Game tabs.
+			*) RUN_SOUR_PANEL "Game" /opt/muos/script/mux/launch.sh ;;
+		esac
 		SET_DEFAULT_GOVERNOR
 	done
 
@@ -208,7 +221,10 @@ while :; do
 			[ ! -f "$SAFE_QUIT" ] || unlink "$SAFE_QUIT"
 			SAFE_WRITE "launcher" "$ACT_GO"
 			if [ "$(GET_VAR "config" "theme/active")" = mugar ] && [ -x "$mugar_browser" ]; then
-				"$mugar_browser" "${ACTION#mugar-}" || LOG_WARN "$0" 0 "MUGAR" "Explorer returned an error"
+				case "$ACTION" in
+				mugar-customize|mugar-sharky) RUN_SOUR_PANEL "App" "$mugar_browser" "${ACTION#mugar-}" ;;
+				*) "$mugar_browser" "${ACTION#mugar-}" ;;
+			esac || LOG_WARN "$0" 0 "MUGAR" "Explorer returned an error"
 			fi
 			;;
 
@@ -223,7 +239,7 @@ while :; do
 
 				if [ -n "$RUN_APP" ] && [ -x "$RUN_APP/mux_launch.sh" ]; then
 					SETUP_APP
-					"$RUN_APP"/mux_launch.sh "$RUN_APP"
+					RUN_SOUR_PANEL "${RUN_APP##*/}" "$RUN_APP"/mux_launch.sh "$RUN_APP"
 					CONTENT_UNSET
 				else
 					LOG_WARN "$0" 0 "FRONTEND" "Invalid app launcher: $RUN_APP"
@@ -261,9 +277,9 @@ while :; do
 		terminal)
 			codex_tools=/mnt/mmc/MUOS/theme/mugar/explorer
 			if [ "$(GET_VAR "config" "theme/active")" = mugar ] && [ -x "$codex_tools/codex-shell.sh" ]; then
-				/opt/muos/frontend/muxterm -s 15 --osk-layout "$codex_tools/codex-osk.conf" -- "$codex_tools/codex-shell.sh"
+				RUN_SOUR_PANEL "Mustard Terminal" /opt/muos/frontend/muxterm -s 15 --osk-layout "$codex_tools/codex-osk.conf" -- "$codex_tools/codex-shell.sh"
 			else
-				/opt/muos/frontend/muxterm
+				RUN_SOUR_PANEL "Mustard Terminal" /opt/muos/frontend/muxterm
 			fi
 			WAVE_RETURN_AFTER_APP
 			;;

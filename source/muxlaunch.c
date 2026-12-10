@@ -43,6 +43,7 @@ enum {
     tile_balatro, tile_terminal, tile_search, tile_fishy, tile_chlamydia, tile_opencloud, ui_count_dynamic,
 };
 
+static void home_save_editor_focus(void);
 static const char balatro_path[] = "/mnt/mmc/ROMS/Ports/Balatro.sh";
 static lv_obj_t *ui_pnl_balatro_launch, *ui_lbl_balatro_launch, *ui_ico_balatro_launch;
 static lv_obj_t *ui_pnl_terminal_launch, *ui_lbl_terminal_launch, *ui_ico_terminal_launch;
@@ -533,7 +534,10 @@ static void handle_a(void) {
     const char *browser_action = NULL;
     if (current_item_index == tile_explore) browser_action = "mugar-explore";
 
-    if (current_item_index == tile_info) browser_action = "mugar-customize";
+    if (current_item_index == tile_info) {
+        home_save_editor_focus();
+        browser_action = "mugar-customize";
+    }
     if (current_item_index == tile_fishy) browser_action = "mugar-sharky";
     if (current_item_index == tile_chlamydia) return;
     if (current_item_index == tile_favourites) browser_action = "mugar-favourites";
@@ -820,8 +824,9 @@ static int home_image_load(const char *path, lv_img_dsc_t *image, SDL_Surface **
 static int32_t home_position;
 static int home_order[A_SIZE(home_tiles)];
 static int home_count;
-static int home_last_tile = tile_explore;
+
 static unsigned home_matte = 0x232323;
+static int home_last_tile = tile_explore;
 static unsigned home_style;
 static unsigned home_font;
 static unsigned home_font_size;
@@ -851,11 +856,7 @@ static void home_brand_tick(lv_timer_t *timer) {
 }
 
 static void home_brand_start(void) {
-    if (home_header_custom || config.visual.reduce_motion) return;
-    home_brand_icon = lv_img_create(ui_pnl_wall);
-    lv_obj_set_pos(home_brand_icon, 11, 8);
-    lv_obj_set_style_bg_color(home_brand_icon, lv_color_hex(home_matte), 0);
-    lv_obj_set_style_bg_opa(home_brand_icon, home_wallpaper ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
+    if (!home_brand_icon || config.visual.reduce_motion) return;
     home_brand_frame = 0;
     home_brand_timer = lv_timer_create(home_brand_tick, 105, NULL);
 }
@@ -865,6 +866,12 @@ static int home_index(int tile) {
         if (home_tiles[home_order[i]] == tile) return i;
     }
     return -1;
+}
+
+static void home_save_editor_focus(void) {
+    const int index = home_index(home_last_tile);
+    if (index >= 0)
+        write_text_to_file(RUN_PATH "sourapple-editor-focus", "w", INT, home_order[index]);
 }
 
 static void home_header_read_slot(const int slot, char *values) {
@@ -931,7 +938,9 @@ static void home_read_layout(void) {
             home_header_read_slot(2, line + 13);
         } else if (strncmp(line, "header ", 7) == 0) {
             int legacy[3];
-            if (sscanf(line + 7, "%d %d %d", &legacy[0], &legacy[1], &legacy[2]) == 3) {
+            if (sscanf(line + 7, "%d %d %d", &legacy[0], &legacy[1], &legacy[2]) == 3
+                && legacy[0] >= 0 && legacy[0] <= 8 && legacy[1] >= 0 && legacy[1] <= 8
+                && legacy[2] >= 0 && legacy[2] <= 8) {
                 home_header_custom = 1;
                 for (int i = 0; i < 3; ++i)
                     if (legacy[i] > 0 && legacy[i] < 9) home_header[i][home_header_count[i]++] = legacy[i];
@@ -989,9 +998,9 @@ static lv_obj_t *home_header_widget(lv_obj_t *slot, const int icon) {
         case 5: widget = ui_lbl_title; break;
         case 6: widget = ui_lbl_battery_percent; break;
         case 7: {
-            widget = lv_img_create(slot);
+            widget = home_brand_icon = lv_img_create(slot);
             char path[MAX_BUFFER_SIZE];
-            snprintf(path, sizeof(path), "M:%s/wave-brand/wave-0.png", theme_base);
+            snprintf(path, sizeof(path), "M:%s/wave-brand/wave-7.png", theme_base);
             lv_img_set_src(widget, path);
             return widget;
         }
@@ -1056,7 +1065,14 @@ static void home_apply_header(void) {
         lv_obj_set_style_text_font(ui_lbl_battery_percent, font, 0);
         lv_obj_set_style_text_font(ui_lbl_title, font, 0);
     }
-    if (!home_header_custom) return;
+    if (!home_header_custom) {
+        const int defaults[] = {7, 1, 8};
+        for (int region = 0; region < 3; ++region) {
+            home_header[region][0] = defaults[region];
+            home_header_count[region] = 1;
+        }
+        home_header_custom = 1;
+    }
     lv_obj_add_flag(ui_con_glyphs, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(ui_lbl_datetime, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(ui_lbl_title, LV_OBJ_FLAG_HIDDEN);
@@ -1071,7 +1087,7 @@ static void home_apply_header(void) {
         lv_obj_remove_style_all(slot);
         lv_obj_clear_flag(slot, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_flag(slot, LV_OBJ_FLAG_FLOATING);
-        lv_obj_set_size(slot, 183, lv_obj_get_height(ui_pnl_header));
+        lv_obj_set_size(slot, 183, theme.header.height);
         lv_obj_set_flex_flow(slot, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(slot, region == 0 ? LV_FLEX_ALIGN_START : region == 1 ? LV_FLEX_ALIGN_CENTER : LV_FLEX_ALIGN_END,
                               LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -1353,6 +1369,16 @@ int muxlaunch_main(void) {
     home_wallpaper_set();
     home_wallpaper_footer();
     home_brand_start();
+    char editor_focus[24];
+    if (status_read(RUN_PATH "sourapple-editor-focus", editor_focus, sizeof(editor_focus))) {
+        unlink(RUN_PATH "sourapple-editor-focus");
+        char *end;
+        const long tile = strtol(editor_focus, &end, 10);
+        if (end != editor_focus && !*end && tile >= 0 && tile < (long) A_SIZE(home_tiles)
+            && home_index(home_tiles[tile]) >= 0) {
+            mugar_focus(home_tiles[tile]);
+        }
+    }
     int index = home_index(current_item_index);
     if (index < 0 && mugar_top_row()) mugar_focus(home_tiles[home_order[0]]);
     else {
