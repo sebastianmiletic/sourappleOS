@@ -35,6 +35,17 @@ if [ "$(GET_VAR config theme/active)" = sourapple ] && [ ! -s /run/waveos-rom-in
     [ ! -r "$indexer" ] || nice -n 12 python3 "$indexer" </dev/null >/dev/null 2>&1 &
 fi
 
+SOUR_ASSETS=/mnt/mmc/MUOS/theme/sourapple/explorer
+if [ "$(GET_VAR config theme/active)" = sourapple ] && [ -r "$SOUR_ASSETS/photos.py" ]; then
+    python3 "$SOUR_ASSETS/photos.py" </dev/null >/dev/null 2>&1 &
+fi
+
+SOUR_APP_PROGRESS() {
+    [ "$(GET_VAR config theme/active)" = sourapple ] || return 0
+    [ -r "$SOUR_ASSETS/loading-$1.png" ] || return 0
+    /opt/muos/frontend/musplash -i "$SOUR_ASSETS/loading-$1.png" >/dev/null 2>&1 || :
+}
+
 RUN_CONTENT_LOADER() {
 	[ -s "$ROM_GO" ] || return 0
 
@@ -129,7 +140,7 @@ WAVE_HOME_ENABLED() {
 }
 
 WAVE_RETURN_AFTER_APP() {
-	if WAVE_HOME_ENABLED; then
+	if WAVE_HOME_ENABLED || [ "$(GET_VAR config theme/active)" = sourapple ]; then
 		SAFE_WRITE "launcher" "$ACT_GO"
 	else
 		SAFE_WRITE "appmenu" "$ACT_GO"
@@ -223,12 +234,13 @@ while :; do
 			;;
 
 
-		mugar-explore | mugar-search | mugar-favourites | mugar-customize | mugar-sharky)
+		mugar-explore | mugar-search | mugar-favourites | mugar-customize | mugar-sharky | sourapple-apps)
 			mugar_browser=/mnt/mmc/MUOS/theme/sourapple/explorer/run.sh
 			[ ! -f "$SAFE_QUIT" ] || unlink "$SAFE_QUIT"
 			SAFE_WRITE "launcher" "$ACT_GO"
 			if [ "$(GET_VAR "config" "theme/active")" = sourapple ] && [ -x "$mugar_browser" ]; then
 				case "$ACTION" in
+				sourapple-apps) "$mugar_browser" apps ;;
 				mugar-customize|mugar-sharky) RUN_SOUR_PANEL "App" "$mugar_browser" "${ACTION#mugar-}" ;;
 				*) "$mugar_browser" "${ACTION#mugar-}" ;;
 			esac || LOG_WARN "$0" 0 "MUGAR" "Explorer returned an error"
@@ -245,8 +257,17 @@ while :; do
 				ENSURE_REMOVED_SYNC "$APP_GO"
 
 				if [ -n "$RUN_APP" ] && [ -x "$RUN_APP/mux_launch.sh" ]; then
-					SETUP_APP
-					RUN_SOUR_PANEL "${RUN_APP##*/}" "$RUN_APP"/mux_launch.sh "$RUN_APP"
+					[ ! -f "$SAFE_QUIT" ] || unlink "$SAFE_QUIT"
+					SOUR_APP_PROGRESS 20
+					(
+						SETUP_APP
+						sour_launch="$RUN_APP/mux_launch.sh"
+						if [ "${RUN_APP##*/}" = OpenCloud ] && [ -x "$RUN_APP/mux_launch.native.sh" ]; then
+							sour_launch="$RUN_APP/mux_launch.native.sh"
+						fi
+						RUN_SOUR_PANEL "${RUN_APP##*/}" "$sour_launch" "$RUN_APP"
+					)
+					SOUR_APP_PROGRESS 78
 					CONTENT_UNSET
 				else
 					LOG_WARN "$0" 0 "FRONTEND" "Invalid app launcher: $RUN_APP"

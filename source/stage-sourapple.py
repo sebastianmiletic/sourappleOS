@@ -22,7 +22,7 @@ files = {
     "mnt/mmc/MUOS/logo/sourappleOS.png": project / "sourappleOS.png",
     "mnt/mmc/MUOS/development/sourapple-configure.py": source / "configure-handheld.py",
 }
-for name in ("browse.py", "customize.py", "display.py", "sharky.py", "game-panel.py", "library.py", "quick-status.sh", "detnsw.py",
+for name in ("browse.py", "customize.py", "display.py", "sharky.py", "game-panel.py", "library.py", "quick-status.sh", "detnsw.py", "home_pins.py", "music_ui.py", "music_store.py", "wave-music.py", "photos.py",
              "BRUCE-UI-LICENSE", "BRUCE-UI-ATTRIBUTION.md"):
     files[f"mnt/mmc/MUOS/theme/sourapple/explorer/{name}"] = source / "explorer" / name
 files["mnt/mmc/MUOS/theme/sourapple/explorer/detnsw-ca.pem"] = project / "assets/detnsw-ca.pem"
@@ -34,6 +34,12 @@ for target, original in files.items():
     copy2(original, path)
     if target.endswith("/frontend.sh"):
         path.chmod(0o755)
+for name, mode in (("SourApple Music", "music"), ("Photos", "photos")):
+    app = stage / "mnt/mmc/MUOS/application" / name
+    app.mkdir(parents=True, exist_ok=True)
+    launcher = app / "mux_launch.sh"
+    launcher.write_text(f"#!/bin/sh\nexec /mnt/mmc/MUOS/theme/sourapple/explorer/run.sh {mode}\n")
+    launcher.chmod(0o755)
 blank = (source / "settings-base.ini").read_text()
 colors = {"BACKGROUND":"151924", "HEADER_BACKGROUND":"161a25", "FOOTER_BACKGROUND":"161a25",
           "LIST_FOCUS_BACKGROUND":"343d54", "LIST_FOCUS_TEXT":"edf0f8", "LIST_FOCUS_INDICATOR":"69799e",

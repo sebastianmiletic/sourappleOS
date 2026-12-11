@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 import display as gfx
+import home_pins
 from importlib import import_module
 from customize import Customize
 from sharky import Sharky
@@ -29,12 +30,12 @@ KEYBOARD = ("1234567890", "QWERTYUIOP", "ASDFGHJKL-", "ZXCVBNM ./")
 class Browser:
     def __init__(self, screen, mode):
         self.screen = screen
-        self.consoles = consoles()
+        self.consoles = [] if mode == "apps" else consoles()
         self.platform_art = {name: art for _, name, art, _, _ in self.consoles}
         self.franchises = None
         self.sort_franchises = False
         self.view_positions = [0, 0]
-        self.apps = None
+        self.apps = applications() if mode == "apps" else None
         self.system = self.item = self.key_row = self.key_col = 0
         self.mode = mode
         self.query = ""
@@ -174,14 +175,20 @@ class Browser:
         if not sample and paths:
             platform = self.lookup[paths[0]][0]
             sample = EPIC_STYLE / "systems" / f"{self.platform_art.get(platform, 'arcade')}.jpg"
-        if sample:
-            self.image(sample, 0, 0, 640, 480, cover=True)
-        d.box(0, 0, 640, 56, (20, 23, 32))
-        d.box(0, 354, 640, 126, (20, 23, 32))
-        d.text("Explore / Franchises", 24, 15, 20)
-        d.text(name, 24, 371, 32, max_width=563)
-        d.text(f"{len(paths)} games", 26, 418, 17, MUTED)
-        d.text("Select  Consoles    A  Open    Y  Search    B  Home", 24, 451, 15, MUTED)
+        if name == "Star Wars":
+            sample = ROOT.parent / "home-slide/wallpapers/wall-Games-Star-Wars-Battlefront-II.png"
+        self.image(sample, 177, 0, 463, 480, cover=True)
+        set_blend_mode(d.renderer, 1)
+        self.shade(0, 0, 177, 480, 255)
+        for index in range(24):
+            self.shade(177 + index * 13, 0, 13, 480, round(255 * (1 - index / 24) ** 1.6))
+        self.shade(0, 445, 640, 35, 185)
+        set_blend_mode(d.renderer, 0)
+        d.text("FRANCHISE", 12, 47, tint=LIGHT, face="body")
+        d.text(name.upper(), 10, 75, tint=LIGHT, face="poster", max_width=480)
+        count = f"{len(paths)} {'GAME' if len(paths) == 1 else 'GAMES'} AVAILABLE"
+        d.text(count, 2, 296, tint=EPIC_AMBER, face="count")
+        d.text("A OPEN   SELECT CONSOLES   Y SEARCH   B HOME", 8, 458, tint=LIGHT, face="body")
 
     def draw_platform(self):
         d = self.screen
@@ -319,6 +326,8 @@ class Browser:
         self.line(kind, 406, 377, 205, 15, MUTED)
 
     def rows(self):
+        if self.mode == "apps":
+            return [(title, "App", path) for title, path in self.apps]
         if self.mode == "search":
             return self.results
         if self.mode == "favourites":
@@ -331,17 +340,20 @@ class Browser:
 
     def draw_search(self):
         d = self.screen
-        d.text("Search", 20, 15, 26)
-        self.line(self.query or "Enter a game or app name", 141, 22, 475, 20, MUTED if not self.query else LIGHT)
+        d.text("Search library", 22, 14, 23)
+        d.box(22, 50, 596, 42, CARD)
+        d.box(22, 50, 596, 42, FOCUS, frame=True)
+        self.line(self.query or "Game or app name", 36, 60, 566, 19, MUTED if not self.query else LIGHT)
         if not self.keyboard:
             if self.query:
                 self.draw_list(self.results)
-                d.text("A  Open    X  Favourite    Start  Edit search    Y  Close", 20, 445, 15, MUTED)
+                d.text("A  Open    X  Favourite    Start  Edit    Y  Close", 22, 451, 15, MUTED)
             else:
                 d.text("Search games and apps", 24, 112, 20)
                 d.text("Press Start to type", 24, 148, 15, MUTED)
                 d.text("Y  Close search", 24, 445, 15, MUTED)
             return
+        d.text(f"{len(self.results)} results", 22, 106, 16, MUTED)
         for r, values in enumerate(KEYBOARD):
             for c, letter in enumerate(values):
                 x, y = 22 + c * 60, 145 + r * 58
@@ -349,7 +361,6 @@ class Browser:
                 d.box(x, y, 54, 51, FOCUS if active else CARD)
                 key = letter if letter != " " else "Space"
                 d.text(key, x + (18 if letter != " " else 7), y + 12, 20 if letter != " " else 13, INK if active else LIGHT)
-        d.text(f"{len(self.results)} results", 22, 395, 17, MUTED)
         d.text("A  Type    X  Erase    Start  Results    Y  Close", 22, 446, 15, MUTED)
 
     def draw_status(self):
@@ -367,7 +378,11 @@ class Browser:
     def draw(self):
         d = self.screen
         d.box(0, 0, 640, 480, BG)
-        if self.mode == "explore":
+        if self.mode == "apps":
+            self.screen.text("Applications", 24, 19, 26)
+            self.draw_list(self.rows())
+            self.screen.text("A Open    X Pin to Home    Start Native list    B Home", 24, 449, 15, MUTED)
+        elif self.mode == "explore":
             self.draw_platform()
         elif self.mode == "search":
             self.draw_search()
@@ -421,7 +436,7 @@ class Browser:
             else:
                 self.search_return = (self.mode, self.item)
                 self.mode = "search"
-                self.keyboard = False
+                self.keyboard = True
                 self.filter()
             return True
         if self.mode == "explore":
@@ -459,10 +474,19 @@ class Browser:
         if key == "start" and self.mode == "search":
             self.keyboard = True
             return True
-        if key == "start" and self.mode == "favourites":
-            self.request = ("Collections", "App", "collection")
+        if key == "start" and self.mode == "apps":
+            self.request = ("Applications", "App", "appmenu")
             return False
         rows = self.rows()
+        if rows and ((self.mode == "apps" and key == "edit") or (self.mode == "favourites" and key == "start")):
+            title, kind, value = rows[self.item]
+            try:
+                added = home_pins.toggle("app" if kind == "App" else "game", value, title)
+                self.feedback = "Pinned to Home" if added else "Removed from Home"
+            except (OSError, ValueError) as error:
+                self.feedback = str(error)
+            self.feedback_until = time.monotonic() + 2
+            return True
         if self.mode == "search" and not self.query:
             return True
         if rows and key in ("up", "down", "left", "right"):
@@ -550,10 +574,17 @@ class HomeInput:
 def main():
     screen = gfx.Display()
     mode = sys.argv[1] if len(sys.argv) > 1 else "explore"
-    customization = mode in ("customize", "sharky")
-    app = Sharky(screen) if mode == "sharky" else Customize(screen) if customization else Browser(screen, mode)
+    customization = mode in ("customize", "sharky", "music", "photos")
+    if mode == "music":
+        from music_ui import Music
+        app = Music(screen)
+    elif mode == "photos":
+        from photos import Photos
+        app = Photos(screen)
+    else:
+        app = Sharky(screen) if mode == "sharky" else Customize(screen) if customization else Browser(screen, mode)
     controls = {0: "select", 1: "back", 2: "edit", 3: "erase", 4: "native", 5: "home", 6: "start",
-                11: "up", 12: "down", 13: "left", 14: "right"}
+                9: "prev_tab", 10: "next_tab", 11: "up", 12: "down", 13: "left", 14: "right"}
     keys = {1073741906:"up", 1073741905:"down", 1073741904:"left", 1073741903:"right",
             13:"select", 27:"back", 120:"edit", 121:"erase", 109:"home", 115:"start"}
     opened = [gfx.controller_open(i) for i in range(gfx.controllers()) if gfx.is_controller(i)]
@@ -588,6 +619,8 @@ def main():
                     if code == 0x300:
                         key = keys.get(gfx.I.from_buffer(event, 20).value)
                     if key == "home" and code == 0x651 and (home_input.fd is not None or os.environ.get("SOURAPPLE_PANEL_OWNER")):
+                        continue
+                    if key in ("prev_tab", "next_tab") and mode != "music":
                         continue
                     if key:
                         running = app.handle(key)

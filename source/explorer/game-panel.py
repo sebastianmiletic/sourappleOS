@@ -436,6 +436,12 @@ def monitor(emulator, argv):
     finally:
         if keys.fd is not None:
             os.close(keys.fd)
+    if child.returncode:
+        print(f"{emulator} exited with status {child.returncode}", file=sys.stderr)
+        if emulator == "muOS menu":
+            details = gfx.read("/tmp/crs_go")
+            if details:
+                print(details, file=sys.stderr)
     return child.returncode
 
 

@@ -12,6 +12,8 @@ LIBRETRO = {
     "PSP": "Sony - PlayStation Portable", "PS": "Sony - PlayStation",
     "NDS": "Nintendo - Nintendo DS", "N64": "Nintendo - Nintendo 64",
     "SFC": "Nintendo - Super Nintendo Entertainment System",
+    "FC": "Nintendo - Nintendo Entertainment System", "GBA": "Nintendo - Game Boy Advance",
+    "GB": "Nintendo - Game Boy", "GBC": "Nintendo - Game Boy Color",
 }
 INTEREST = re.compile(
     r"ace combat|asphalt|burnout|crisis core|doom 64|f-zero|f1 2009|fifa|god of war|legacy of kain|"
@@ -46,6 +48,7 @@ def collect(system):
 
 def fetch(row):
     system, catalogue, stem, title = row
+    title = re.sub(r"^\d{3,5}\s*-\s*", "", title)
     title = re.split(r"\s*\(", title, maxsplit=1)[0]
     aliases = {
         "proevolutionsoccer2014": {"pes2014proevolutionsoccer", "proevolutionsoccer2014"},

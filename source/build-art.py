@@ -1,6 +1,9 @@
 """Rasterize the supplied logo and small controller UI assets for muOS."""
 import argparse
 import math
+import random
+import wave as wav
+import struct
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
@@ -169,6 +172,10 @@ tile_art = (
     ("balatro", "balatro.jpeg", "Balatro", "Poker roguelike"),
     ("fishy", "sharkypro.jpg", "Sharky Pro", "Device interface"),
     ("opencloud", None, "OpenCloud", "Watch and browse"),
+    ("music", None, "SourApple Music", "Offline songs and playlists"),
+    ("photos", None, "Photos", "Handheld screenshots"),
+    ("pin-app", None, "", "Application"),
+    ("pin-game", None, "", "Game"),
 )
 for name, photo, title, subtitle in tile_art:
     for suffix, (width, height) in {
@@ -178,9 +185,9 @@ for name, photo, title, subtitle in tile_art:
         art_height = height - footer
         if photo:
             with Image.open(project / "assets" / photo) as source:
-                frame = ImageOps.pad(ImageOps.exif_transpose(source).convert("RGB"), (width, art_height),
-                                     Image.Resampling.LANCZOS, color="#181922")
-        else:
+                frame = ImageOps.fit(ImageOps.exif_transpose(source).convert("RGB"), (width, art_height),
+                                     Image.Resampling.LANCZOS)
+        elif name == "opencloud":
             frame = ImageOps.colorize(Image.linear_gradient("L"), "#161821", "#2b2e39").resize((width, art_height))
             draw = ImageDraw.Draw(frame)
             cloud = "#f3f3f8"
@@ -195,15 +202,51 @@ for name, photo, title, subtitle in tile_art:
             oval((-37, -48, 43, 33))
             oval((15, -19, 66, 37))
             draw.rectangle((x - round(34 * scale), y, x + round(40 * scale), y + round(37 * scale)), fill=cloud)
+        else:
+            lo, hi = ("#171b35", "#504a80") if name == "music" else ("#101e2c", "#356273")
+            frame = ImageOps.colorize(Image.linear_gradient("L"), lo, hi).resize((width, art_height))
+            glyph_name = "music" if name == "music" else "fps" if name == "pin-game" else "settings"
+            glyph_path = icons / f"{glyph_name}.png"
+            if glyph_path.exists():
+                with Image.open(glyph_path) as shape:
+                    glyph = shape.convert("RGBA").resize((width // 2, width // 2), Image.Resampling.LANCZOS)
+                    frame.paste(glyph, ((width - glyph.width) // 2, (art_height - glyph.height) // 2), glyph)
+            else:
+                pen = ImageDraw.Draw(frame)
+                r = width // 6
+                x, y = width // 2, art_height // 2
+                pen.rounded_rectangle((x - r * 2, y - r, x + r * 2, y + r), radius=r // 2, outline="#e3e8f9", width=3)
+                pen.ellipse((x-r//2, y-r//2, x+r//2, y+r//2), outline="#e3e8f9", width=3)
         tile = Image.new("RGB", (width, height), "#f5f5f7")
         tile.paste(frame, (0, 0))
         draw = ImageDraw.Draw(tile)
         scale = width / 268
         draw.text((round(15 * scale), art_height + round(11 * scale)), title.upper(), fill="#191a20",
-                  font=ImageFont.load_default(round(26 * scale)), stroke_width=1 if width > 200 else 0)
+                  font=ImageFont.load_default(round(26 * scale)), stroke_width=1)
         draw.text((round(15 * scale), art_height + round(42 * scale)), subtitle, fill="#50515a",
                   font=ImageFont.load_default(round(15 * scale)))
         alpha = Image.new("L", (width, height))
         ImageDraw.Draw(alpha).rounded_rectangle((0, 0, width - 1, height - 1), 12, fill=255)
         tile.putalpha(alpha)
         tile.save(tiles / f"{name}{suffix}.png", optimize=True)
+
+explorer = theme / "explorer"
+explorer.mkdir(exist_ok=True)
+for percent in (20, 78):
+    splash = Image.new("RGB", (640, 480), "#141824")
+    mark = ImageOps.contain(apple, (94, 98), Image.Resampling.NEAREST)
+    splash.paste(mark, ((640-mark.width)//2, 145), mark)
+    draw = ImageDraw.Draw(splash)
+    draw.rounded_rectangle((209, 292, 430, 298), 3, fill="#333d54")
+    draw.rounded_rectangle((209, 292, 209+221*percent//100, 298), 3, fill="#c0c9e3")
+    splash.save(explorer / f"loading-{percent}.png", optimize=True)
+
+rng = random.Random(45)
+with wav.open(str(explorer / "shutter.wav"), "wb") as sound:
+    sound.setparams((1, 2, 22050, 0, "NONE", "not compressed"))
+    samples = []
+    for i in range(1210):
+        t = i / 22050
+        decay = math.exp(-t * 115)
+        samples.append(int((rng.uniform(-1, 1) * .61 + .39 * math.sin(t * 6400)) * 11000 * decay))
+    sound.writeframes(struct.pack("<" + "h" * len(samples), *samples))

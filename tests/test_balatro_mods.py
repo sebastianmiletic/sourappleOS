@@ -25,7 +25,7 @@ class BalatroModSelectionTests(unittest.TestCase):
         mods.LOADER.touch()
 
     def test_each_imported_mod_can_be_enabled_and_disabled(self):
-        names = ("Steamodded", "Talisman", "Cryptid", "HandyBalatro", "Multiplayer",
+        names = ("Steamodded", "Talisman", "Amulet", "Cryptid", "HandyBalatro", "Multiplayer",
                  "BMM-Compat", "Deck Creator", "GlowypumpkinCommunityDeck")
         for name in names:
             folder = mods.STAGED / name
@@ -42,7 +42,7 @@ class BalatroModSelectionTests(unittest.TestCase):
                 mods.inventory()
                 self.assertEqual((mods.ACTIVE / name / "payload").read_text(), name)
                 if name == "Cryptid":
-                    self.assertTrue((mods.ACTIVE / "Talisman").is_dir())
+                    self.assertTrue((mods.ACTIVE / "Amulet").is_dir())
                 self.assertFalse(marker.exists())
                 mods.toggle(name)
                 mods.apply_selection()
@@ -52,8 +52,8 @@ class BalatroModSelectionTests(unittest.TestCase):
                 self.assertFalse(marker.exists())
 
     def test_disabled_dependency_disables_its_dependents(self):
-        for name in ("Steamodded", "Talisman", "Cryptid"):
+        for name in ("Steamodded", "Amulet", "Cryptid"):
             (mods.ACTIVE / name).mkdir()
-        mods.toggle("Talisman")
+        mods.toggle("Amulet")
         mods.apply_selection()
         self.assertEqual(mods.folders(mods.ACTIVE), {"Steamodded"})

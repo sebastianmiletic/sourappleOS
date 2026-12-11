@@ -36,14 +36,30 @@ static void answer_tour_offer(const int accepted) {
     orientation_decline();
 }
 
+#define SOUR_PINS(X) X(0) X(1) X(2) X(3) X(4) X(5) X(6) X(7) X(8) X(9) X(10) X(11)
+#define PIN_INDEX(N) tile_pin##N,
 #define LAUNCH(NAME, UDATA) 1,
 enum {
     tile_explore, tile_favourites, tile_history, tile_apps,
     tile_info, tile_settings, tile_restart, tile_shutdown,
-    tile_balatro, tile_terminal, tile_search, tile_fishy, tile_chlamydia, tile_opencloud, ui_count_dynamic,
+    tile_balatro, tile_terminal, tile_search, tile_fishy, tile_chlamydia, tile_opencloud, tile_music, tile_photos,
+    SOUR_PINS(PIN_INDEX)
+    ui_count_dynamic,
 };
 
+#undef PIN_INDEX
+#define HOME_FIRST_PIN 12
+#define HOME_LAYOUT_VERSION 4
 static void home_save_editor_focus(void);
+static void home_read_pins(void);
+static struct home_pin {
+    char kind[8], path[512], title[128];
+} home_pins[ui_count_dynamic - tile_pin0];
+static lv_obj_t *ui_pnl_music_launch, *ui_lbl_music_launch, *ui_ico_music_launch;
+static lv_obj_t *ui_pnl_photos_launch, *ui_lbl_photos_launch, *ui_ico_photos_launch;
+#define PIN_WIDGETS(N) static lv_obj_t *ui_pnl_pin##N##_launch, *ui_lbl_pin##N##_launch, *ui_ico_pin##N##_launch;
+SOUR_PINS(PIN_WIDGETS)
+#undef PIN_WIDGETS
 static const char balatro_path[] = "/mnt/mmc/ROMS/Ports/Balatro.sh";
 static lv_obj_t *ui_pnl_balatro_launch, *ui_lbl_balatro_launch, *ui_ico_balatro_launch;
 static lv_obj_t *ui_pnl_terminal_launch, *ui_lbl_terminal_launch, *ui_ico_terminal_launch;
@@ -74,17 +90,23 @@ static void init_navigation_group(void) {
     static lv_obj_t *ui_objects_glyph[ui_count_dynamic];
     static lv_obj_t *ui_objects_panel[ui_count_dynamic];
 
-    char *item_labels[] = {lang.muxlaunch.explore, lang.muxlaunch.collection, lang.muxlaunch.history,
+    char *item_labels[ui_count_dynamic] = {lang.muxlaunch.explore, lang.muxlaunch.collection, lang.muxlaunch.history,
                            lang.muxlaunch.apps,    "Customize",       lang.muxlaunch.config,
-                           lang.muxlaunch.reboot,  lang.muxlaunch.shutdown, "Balatro", "Mustard Terminal", "Search", "Sharky Pro", "Chlamydia", "OpenCloud"};
+                           lang.muxlaunch.reboot,  lang.muxlaunch.shutdown, "Balatro", "Mustard Terminal", "Search", "Sharky Pro", "Chlamydia", "OpenCloud", "SourApple Music", "Photos"};
 
-    char *item_labels_short[] = {lang.muxlaunch.abbr.explore, lang.muxlaunch.abbr.collection,
+    char *item_labels_short[ui_count_dynamic] = {lang.muxlaunch.abbr.explore, lang.muxlaunch.abbr.collection,
                                  lang.muxlaunch.abbr.history, lang.muxlaunch.abbr.app,
                                  "Customize",    lang.muxlaunch.abbr.config,
-                                 lang.muxlaunch.abbr.reboot,  lang.muxlaunch.abbr.shutdown, "Balatro", "Terminal", "Search", "Sharky Pro", "Chlamydia", "OpenCloud"};
+                                 lang.muxlaunch.abbr.reboot,  lang.muxlaunch.abbr.shutdown, "Balatro", "Terminal", "Search", "Sharky Pro", "Chlamydia", "OpenCloud", "SourApple Music", "Photos"};
 
-    char *glyph_names[] = {"explore", "collection", "history", "apps", "info", "config", "reboot", "shutdown", "balatro", "terminal", "search", "fishy", "chlamydia", "opencloud"};
+    char *glyph_names[ui_count_dynamic] = {"explore", "collection", "history", "apps", "info", "config", "reboot", "shutdown", "balatro", "terminal", "search", "fishy", "chlamydia", "opencloud", "music", "photos"};
 
+    for (int i = tile_pin0; i < ui_count_dynamic; i++) {
+        struct home_pin *pin = &home_pins[i - tile_pin0];
+        item_labels[i] = *pin->title ? pin->title : "Pinned item";
+        item_labels_short[i] = item_labels[i];
+        glyph_names[i] = "apps";
+    }
     reset_ui_groups();
 
     if (theme.grid.enabled) {
@@ -105,6 +127,11 @@ static void init_navigation_group(void) {
         INIT_STATIC_ITEM(-1, launch, chlamydia, item_labels[tile_chlamydia], glyph_names[tile_chlamydia], 0);
 
         INIT_STATIC_ITEM(-1, launch, opencloud, item_labels[tile_opencloud], glyph_names[tile_opencloud], 0);
+        INIT_STATIC_ITEM(-1, launch, music, item_labels[tile_music], glyph_names[tile_music], 0);
+        INIT_STATIC_ITEM(-1, launch, photos, item_labels[tile_photos], glyph_names[tile_photos], 0);
+#define PIN_INIT(N) INIT_STATIC_ITEM(-1, launch, pin##N, item_labels[tile_pin##N], glyph_names[tile_pin##N], 0);
+        SOUR_PINS(PIN_INIT)
+#undef PIN_INIT
 
         add_ui_groups(ui_objects, NULL, ui_objects_glyph, ui_objects_panel, 0);
         list_nav_move(direct_to_previous(ui_objects, ui_count_dynamic, &nav_moved), +1);
@@ -541,9 +568,35 @@ static void handle_a(void) {
         return;
     }
 
-    if (current_item_index == tile_opencloud) {
-        const char *app = "/mnt/mmc/MUOS/application/OpenCloud";
-        if (file_exist("/mnt/mmc/MUOS/application/OpenCloud/mux_launch.sh")) {
+    if (current_item_index == tile_apps && strcmp(passcode.code.setting, "000000") == 0) {
+        play_sound(snd_confirm);
+        load_mux("sourapple-apps");
+        safe_quit(0);
+        mux_input_stop();
+        return;
+    }
+
+    const char *app = NULL;
+    if (current_item_index == tile_opencloud) app = "/mnt/mmc/MUOS/application/OpenCloud";
+    if (current_item_index == tile_music) app = "/mnt/mmc/MUOS/application/SourApple Music";
+    if (current_item_index == tile_photos) app = "/mnt/mmc/MUOS/application/Photos";
+    if (current_item_index >= tile_pin0 && current_item_index < ui_count_dynamic) {
+        struct home_pin *pin = &home_pins[current_item_index - tile_pin0];
+        if (!strcmp(pin->kind, "app")) app = pin->path;
+        if (!strcmp(pin->kind, "game") && file_exist(pin->path)) {
+            play_sound(snd_confirm);
+            if (load_content(0, pin->path)) {
+                load_mux("launcher");
+                safe_quit(0);
+                mux_input_stop();
+            }
+            return;
+        }
+    }
+    if (app) {
+        char launcher[576];
+        snprintf(launcher, sizeof(launcher), "%s/mux_launch.sh", app);
+        if (file_exist(launcher)) {
             play_sound(snd_confirm);
             write_text_to_file(MUOS_APP_LOAD, "w", CHAR, app);
             load_mux("app");
@@ -769,13 +822,17 @@ static int mugar_top_row(void) {
 }
 
 static const int home_tiles[] = {
-    tile_explore, tile_favourites, tile_history, tile_apps, tile_search, tile_balatro, tile_terminal, tile_fishy, tile_chlamydia, tile_opencloud,
+    tile_explore, tile_favourites, tile_history, tile_apps, tile_search, tile_balatro, tile_terminal, tile_fishy, tile_chlamydia, tile_opencloud, tile_music, tile_photos,
+#define PIN_TILE(N) tile_pin##N,
+    SOUR_PINS(PIN_TILE)
+#undef PIN_TILE
 };
-static const char *const home_cards[] = {
-    "explore", "collection", "history", "apps", "search", "balatro", "terminal", "fishy", "chlamydia", "opencloud",
+static const char *const home_cards[A_SIZE(home_tiles)] = {
+    "explore", "collection", "history", "apps", "search", "balatro", "terminal", "fishy", "chlamydia", "opencloud", "music", "photos",
 };
 static lv_obj_t *home_strip;
 static lv_obj_t *home_card_widgets[A_SIZE(home_cards)];
+static lv_obj_t *home_pin_labels[A_SIZE(home_cards)];
 static int home_card_focused[A_SIZE(home_cards)];
 static lv_img_dsc_t home_images[A_SIZE(home_cards)][2];
 static SDL_Surface *home_surfaces[A_SIZE(home_cards)][2];
@@ -869,6 +926,37 @@ static void home_header_read_slot(const int slot, char *values) {
     }
 }
 
+static void home_read_pins(void) {
+    memset(home_pins, 0, sizeof(home_pins));
+    for (size_t i = 0; i < A_SIZE(home_pins); i++) {
+        char path[MAX_BUFFER_SIZE], line[640];
+        snprintf(path, sizeof(path), "%s/home-slide/pins/%zu.txt", theme_base, i);
+        FILE *file = fopen(path, "r");
+        if (!file) continue;
+        struct home_pin *pin = &home_pins[i];
+        char *const values[] = {pin->kind, pin->path, pin->title};
+        const size_t limits[] = {sizeof(pin->kind), sizeof(pin->path), sizeof(pin->title)};
+        int valid = 1;
+        for (size_t j = 0; j < A_SIZE(values); j++) {
+            if (!fgets(line, sizeof(line), file)) { valid = 0; break; }
+            const size_t len = strcspn(line, "\r\n");
+            if (!len || len >= limits[j]) { valid = 0; break; }
+            memcpy(values[j], line, len);
+        }
+        fclose(file);
+        if (!valid || (strcmp(pin->kind, "app") && strcmp(pin->kind, "game")) || pin->path[0] != '/')
+            memset(pin, 0, sizeof(*pin));
+    }
+}
+
+static void home_add_layout_id(int id, int position) {
+    if (home_count >= (int) A_SIZE(home_order) || home_index(home_tiles[id]) >= 0) return;
+    if (position > home_count) position = home_count;
+    memmove(home_order + position + 1, home_order + position, (size_t) (home_count - position) * sizeof(home_order[0]));
+    home_order[position] = id;
+    home_count++;
+}
+
 static void home_read_layout(void) {
     home_wall[0] = '\0';
     home_matte = 0x232323;
@@ -876,10 +964,9 @@ static void home_read_layout(void) {
     home_header_custom = 0;
     memset(home_header, 0, sizeof(home_header));
     memset(home_header_count, 0, sizeof(home_header_count));
-    home_count = 0;
-    for (size_t i = 0; i < A_SIZE(home_tiles); ++i) {
-        if (home_tiles[i] != tile_search) home_order[home_count++] = (int) i;
-    }
+    static const int defaults[] = {0, 1, 2, 3, 10, 9, 5, 6, 7, 8, 11};
+    memcpy(home_order, defaults, sizeof(defaults));
+    home_count = A_SIZE(defaults);
     char path[MAX_BUFFER_SIZE];
     snprintf(path, sizeof(path), "%s/home-slide/layout.txt", theme_base);
     FILE *layout = fopen(path, "r");
@@ -894,6 +981,7 @@ static void home_read_layout(void) {
                 char *end;
                 const long n = strtol(value, &end, 10);
                 if (end == value || (*end && *end != '\n') || n < 0 || n >= (long) A_SIZE(home_tiles) || n == 4
+                    || (n >= HOME_FIRST_PIN && !*home_pins[n - HOME_FIRST_PIN].kind)
                     || (seen & (1U << n))) continue;
                 order[count++] = (int) n;
                 seen |= 1U << n;
@@ -934,8 +1022,11 @@ static void home_read_layout(void) {
         }
     }
     fclose(layout);
-    if (layout_version < 2 && home_index(tile_opencloud) < 0) {
-        home_order[home_count++] = (int) A_SIZE(home_tiles) - 1;
+    if (layout_version < 2) home_add_layout_id(9, home_count);
+    for (int i = 0; i < 4; i++) home_add_layout_id(i, i);
+    if (layout_version < HOME_LAYOUT_VERSION) {
+        home_add_layout_id(10, home_index(tile_apps) + 1);
+        home_add_layout_id(11, home_count);
     }
 }
 
@@ -1104,7 +1195,10 @@ static int home_prepare_card(int index, int selected) {
     const char *suffix = selected ? (home_style == 1 || home_style == 4 ? "-compact" : "")
                                   : (home_style == 2 || home_style == 4 ? "-bright" : "-side");
     char path[MAX_BUFFER_SIZE];
-    snprintf(path, sizeof(path), "%s/home-slide/%s%s.png", theme_base, home_cards[home_order[index]], suffix);
+    const int tile = home_order[index];
+    const char *name = tile < HOME_FIRST_PIN ? home_cards[tile] :
+                       (!strcmp(home_pins[tile - HOME_FIRST_PIN].kind, "game") ? "pin-game" : "pin-app");
+    snprintf(path, sizeof(path), "%s/home-slide/%s%s.png", theme_base, name, suffix);
     return home_image_load(path, image, &home_surfaces[index][selected]);
 }
 
@@ -1130,7 +1224,12 @@ static void home_slide_frame(void *strip, int32_t position) {
             if (focused) lv_obj_move_foreground(card);
         }
         lv_obj_set_x(card, 320 - width / 2 + offset * (home_style == 1 || home_style == 4 ? 177 : home_style == 3 ? 250 : 206) / 1000);
-        lv_obj_set_y(card, 187 - height / 2);
+        lv_obj_set_y(card, 170 - height / 2);
+        lv_obj_t *title = home_pin_labels[i];
+        if (title) {
+            lv_obj_set_width(title, width - 24);
+            lv_obj_set_pos(title, 12, height - (int) (height * .19));
+        }
     }
 }
 
@@ -1148,6 +1247,13 @@ static void home_slide(int from, int to) {
         for (int i = 0; i < home_count; ++i) {
             lv_obj_t *card = home_card_widgets[i] = lv_img_create(home_strip);
             home_card_focused[i] = -1;
+            home_pin_labels[i] = NULL;
+            if (home_order[i] >= HOME_FIRST_PIN) {
+                lv_obj_t *title = home_pin_labels[i] = lv_label_create(card);
+                lv_obj_set_style_text_color(title, lv_color_hex(0x191a20), 0);
+                lv_label_set_text(title, home_pins[home_order[i] - HOME_FIRST_PIN].title);
+                lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
+            }
             lv_obj_clear_flag(card, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
         }
     }
@@ -1328,6 +1434,11 @@ static void init_elements(void) {
     lv_obj_set_user_data(ui_lbl_fishy_launch, "fishy");
     lv_obj_set_user_data(ui_lbl_chlamydia_launch, "chlamydia");
     lv_obj_set_user_data(ui_lbl_opencloud_launch, "opencloud");
+    lv_obj_set_user_data(ui_lbl_music_launch, "music");
+    lv_obj_set_user_data(ui_lbl_photos_launch, "photos");
+#define PIN_USER_DATA(N) lv_obj_set_user_data(ui_lbl_pin##N##_launch, "pin" #N);
+    SOUR_PINS(PIN_USER_DATA)
+#undef PIN_USER_DATA
 
     overlay_display();
 }
@@ -1343,6 +1454,9 @@ int muxnetprofile_main(void) {
 }
 
 int muxlaunch_main(void) {
+    /* The executable has already loaded the launcher. External muOS helpers
+       lack its exported symbols and must not inherit the preload. */
+    unsetenv("LD_PRELOAD");
     if (strcmp(config.theme.active, "sourapple") != 0 || kiosk.enable || config.boot.factory_reset
         || strcmp(passcode.code.launch, "000000") != 0 || file_exist(RUN_PATH "safe_mode")) {
         int (*original)(void) = (int (*)(void)) dlsym(RTLD_NEXT, "muxlaunch_main");
@@ -1359,6 +1473,12 @@ int muxlaunch_main(void) {
     CREATE_STATIC_ITEM(launch, fishy);
     CREATE_STATIC_ITEM(launch, chlamydia);
     CREATE_STATIC_ITEM(launch, opencloud);
+    CREATE_STATIC_ITEM(launch, music);
+    CREATE_STATIC_ITEM(launch, photos);
+#define PIN_CREATE(N) CREATE_STATIC_ITEM(launch, pin##N);
+    SOUR_PINS(PIN_CREATE)
+#undef PIN_CREATE
+    home_read_pins();
     init_elements();
 
     lv_obj_set_user_data(ui_screen, mux_module);

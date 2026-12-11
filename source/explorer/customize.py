@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 import display as gfx
+from home_pins import CORE, DEFAULT, VERSION, layout, order_values, records, tile_art, tile_label
 
 HOME = Path(__file__).resolve().parent.parent / "home-slide"
 TILES = ("Explore", "Favourites", "History", "Applications", "Search", "Balatro",
@@ -41,7 +42,8 @@ class Customize:
         self.grabbed_order = None
         self.popup = None
         self.choice = 0
-        self.order = VISIBLE.copy()
+        self.pins = records()
+        self.order = DEFAULT.copy()
         self.header = [group.copy() for group in DEFAULT_HEADER]
         self.header_custom = False
         self.wallpapers = ["-", *sorted(p.name for p in (HOME / "wallpapers").glob("wall-*.png"))]
@@ -51,15 +53,8 @@ class Customize:
         self.message = ""
         self.capacity = gfx.battery()
         try:
-            fields = {}
-            for line in (HOME / "layout.txt").read_text().splitlines():
-                key, _, value = line.partition(" ")
-                fields[key] = value.strip()
-            order = [idx for idx in dict.fromkeys(map(int, fields["order"].split())) if idx in VISIBLE]
-            if order:
-                self.order = order
-                if int(fields.get("version", "1")) < 2 and VISIBLE[-1] not in self.order:
-                    self.order.append(VISIBLE[-1])
+            fields = layout()
+            self.order = order_values(fields, self.pins)
             if "header" in fields:  # Read existing three-icon layouts without losing their choices.
                 legacy = list(map(int, fields["header"].split()))
                 if len(legacy) == 3 and all(0 <= item < len(ICONS) for item in legacy):
@@ -101,7 +96,7 @@ class Customize:
     def save(self):
         temporary = HOME / "layout.txt.new"
         payload = (
-            "version 3\norder " + " ".join(map(str, self.order)) + "\n"
+            f"version {VERSION}\norder " + " ".join(map(str, self.order)) + "\n"
             + f"wall {self.wall}\ncolor {self.color}\nstyle {self.style}\nfont {self.font}\nfont_size {self.font_size}\n"
             + "".join(f"{key} {' '.join(map(str, group)) if group else '-'}\n"
                      for key, group in zip(HEADER_KEYS, self.header))
@@ -147,12 +142,15 @@ class Customize:
                 other[:] = [item for item in other if item != 8]
         group.append(icon)
 
+    def tile_choices(self):
+        return [*DEFAULT, *self.pins]
+
     def popup_entries(self):
         if self.popup == "Header":
             chosen = self.header_values()[self.header_slot]
             return tuple(("✓ " if icon in chosen else "  ") + name for icon, name in enumerate(ICONS))
         if self.popup == "Tiles":
-            return tuple(f"{TILES[i]}     {'Shown' if i in self.order else 'Hidden'}" for i in VISIBLE)
+            return tuple(f"{tile_label(i, self.pins)}     {'Shown' if i in self.order else 'Hidden'}" for i in self.tile_choices())
         if self.popup == OPTIONS[0]:
             return tuple("Theme default" if w == "-" else Path(w).stem.removeprefix("wall-").replace("-", " · ", 1)
                          for w in self.wallpapers)
@@ -195,7 +193,7 @@ class Customize:
             return
         entries = self.popup_entries()
         if key in ("up", "down", "left", "right"):
-            step = {"left": -1, "right": 1, "up": -5, "down": 5}[key] if self.popup == OPTIONS[0] else (
+            step = {"left": -1, "right": 1, "up": -3, "down": 3}[key] if self.popup == OPTIONS[0] else (
                 -1 if key in ("up", "left") else 1)
             self.choice = (self.choice + step) % len(entries)
         if key == "back":
@@ -206,10 +204,10 @@ class Customize:
             self.set_icon(self.choice)
             return  # A toggles several items; B closes the picker.
         elif self.popup == "Tiles":
-            item = VISIBLE[self.choice]
+            item = self.tile_choices()[self.choice]
             if item not in self.order:
                 self.order.append(item)
-            elif len(self.order) > 1:
+            elif item not in CORE:
                 self.order.remove(item)
             self.tile = min(self.tile, len(self.order) - 1)
             return
@@ -236,6 +234,15 @@ class Customize:
             self.order = self.grabbed_order
             self.grabbed_order = None
             self.tile = min(self.tile, len(self.order) - 1)
+            return True
+        if key == "edit" and self.row == 1 and self.grabbed_order is None:
+            item = self.order[self.tile]
+            if item in CORE:
+                self.message = "This tile is required"
+            else:
+                self.order.remove(item)
+                self.tile = min(self.tile, len(self.order) - 1)
+                self.message = f"Removed {tile_label(item, self.pins)}"
             return True
         if key == "erase" and self.grabbed_order is None:
             self.popup, self.choice = "Tiles", 0
@@ -307,13 +314,16 @@ class Customize:
                 width, height = (166, 217) if offset else ((230, 302) if self.style in (1, 4) else (268, 352))
                 x = 320 + offset * (177 if self.style in (1, 4) else 206) - width // 2
                 angle = math.sin(phase + index * 1.7) * (2.3 if offset else 1.6)
-                screen.image(HOME / f"{ART[self.order[index]]}{suffix}.png", x, 240 - height // 2,
+                screen.image(HOME / f"{tile_art(self.order[index], self.pins)}{suffix}.png", x, 240 - height // 2,
                              width, height, angle=angle)
-        for i, name in enumerate(OPTIONS):
+        settings = ("Theme default" if self.wall == "-" else Path(self.wall).stem.removeprefix("wall-").replace("-", " "),
+                    STYLES[self.style], FONTS[self.font], FONT_SIZES[FONT_SIZE_VALUES.index(self.font_size)])
+        for i, (name, value) in enumerate(zip(OPTIONS, settings)):
             x = 18 + i * 153
-            screen.box(x, 398, 145, 33, (50, 97, 120) if self.row == 2 and self.option == i else (39, 43, 51))
-            screen.text(name, x + 8, 404, 13, max_width=132)
-        instructions = "A Move / toggle icons    Up Header    Down Appearance    Y Tiles"
+            screen.box(x, 382, 145, 53, (54, 68, 100) if self.row == 2 and self.option == i else (31, 38, 55))
+            screen.text(name, x + 9, 385, 17, max_width=126)
+            screen.text(value, x + 9, 413, 13, (174, 185, 211), max_width=126)
+        instructions = "A Move     X Remove     Y Tiles     Up / Down Sections"
         if self.grabbed_order is not None:
             instructions = "D-pad Move    A Place    B Undo move"
         screen.text(self.message or instructions, 19, 439, 15)
@@ -331,19 +341,21 @@ class Customize:
         screen = self.screen
         entries = self.popup_entries()
         if self.popup == OPTIONS[0]:
-            start = max(0, self.choice // 5 - 1) * 5
-            screen.box(14, 84, 612, 308, (20, 24, 36))
-            screen.box(14, 84, 612, 308, (83, 92, 116), frame=True)
-            screen.text("Wallpaper", 28, 95, 20)
-            for i in range(start, min(start + 15, len(entries))):
-                row, col = divmod(i - start, 5)
-                x, y = 28 + col * 119, 129 + row * 77
+            start = (self.choice // 6) * 6
+            screen.box(15, 53, 610, 374, (20, 24, 36))
+            screen.box(15, 53, 610, 374, (83, 92, 116), frame=True)
+            screen.text("Wallpaper", 31, 66, 23)
+            for i in range(start, min(start + 6, len(entries))):
+                row, col = divmod(i - start, 3)
+                x, y = 31 + col * 195, 106 + row * 139
                 chosen = i == self.choice
-                screen.box(x, y, 108, 70, (126, 140, 171) if chosen else (40, 46, 62))
+                screen.box(x, y, 187, 128, (50, 59, 81) if chosen else (34, 40, 55))
                 if self.wallpapers[i] != "-":
-                    screen.image(HOME / "wallpapers" / self.wallpapers[i], x + 2, y + 2, 104, 47)
-                screen.text(entries[i], x + 6, y + 49, 13, max_width=100)
-            screen.text(self.message or f"{self.choice+1}/{len(entries)}     A Choose     X Import     B Back", 28, 366, 15)
+                    screen.image(HOME / "wallpapers" / self.wallpapers[i], x + 4, y + 4, 179, 98)
+                screen.text(entries[i], x + 8, y + 105, 15, max_width=172)
+                if chosen:
+                    screen.box(x, y, 187, 128, (155, 192, 234), frame=True)
+            screen.text(self.message or f"{self.choice+1}/{len(entries)}     A Choose     X Import     B Back", 31, 390, 15)
             return
         visible = min(len(entries), 10)
         start = min(max(0, self.choice - 4), len(entries) - visible)

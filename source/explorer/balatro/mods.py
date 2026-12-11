@@ -20,6 +20,8 @@ CATALOGUE = {
     "Steamodded": ("Steamodded/smods", "main"),
     "Talisman": ("MathIsFun0/Talisman", "main"),
     "Cryptid": ("SpectralPack/Cryptid", "main"),
+    "Amulet": ("frostice482/amulet", "main"),
+    "Multiplayer": ("Balatro-Multiplayer/BalatroMultiplayer", "main"),
     "HandyBalatro": ("SleepyG11/HandyBalatro", "main"),
 }
 
@@ -134,7 +136,7 @@ def toggle(name):
             desired.clear()
         else:
             desired.remove(name)
-            if name == "Talisman":
+            if name == "Amulet":
                 desired.discard("Cryptid")
     else:
         if not LOADER.is_file():
@@ -143,10 +145,14 @@ def toggle(name):
         if name != "Steamodded":
             requirements.add("Steamodded")
         if name == "Cryptid":
-            requirements.add("Talisman")
+            requirements.add("Amulet")
         if missing := requirements - available:
             raise ValueError("Install " + ", ".join(sorted(missing)) + " first.")
         desired.update(requirements | {name})
+        if name in ("Amulet", "Cryptid"):
+            desired.discard("Talisman")
+        elif name == "Talisman":
+            desired.difference_update(("Amulet", "Cryptid"))
     write(PENDING, json.dumps(sorted(desired)))
     return "Restart Balatro to apply your selection."
 

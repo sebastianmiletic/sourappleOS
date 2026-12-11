@@ -12,6 +12,7 @@ fake_display.battery = lambda: 62
 sys.modules.setdefault("display", fake_display)
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / "source/explorer/customize.py"
+sys.path.insert(0, str(MODULE_PATH.parent))
 spec = importlib.util.spec_from_file_location("sourapple_customize", MODULE_PATH)
 customize = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(customize)
@@ -22,10 +23,14 @@ class HomeCustomizeTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.home = Path(self.temp.name) / "home-slide"
         (self.home / "wallpapers").mkdir(parents=True)
-        customize.HOME = self.home
+        import home_pins
+        self.original_home = home_pins.HOME
+        home_pins.HOME = customize.HOME = self.home
         customize.EDITOR_FOCUS = Path(self.temp.name) / "focus"
 
     def tearDown(self):
+        import home_pins
+        home_pins.HOME = self.original_home
         self.temp.cleanup()
 
     def editor(self):
@@ -69,7 +74,7 @@ class HomeCustomizeTests(unittest.TestCase):
         editor.font_size = 20
         self.assertTrue(editor.save())
         saved = (self.home / "layout.txt").read_text()
-        self.assertIn("version 3\n", saved)
+        self.assertIn("version 4\n", saved)
         self.assertIn("font 3\nfont_size 20\n", saved)
         self.assertIn("header-left 7 2\n", saved)
         self.assertIn("header-center 1\n", saved)

@@ -1,6 +1,14 @@
+<img src="assets/sourapple-mark.png" alt="SourApple pixel logo" width="76">
+
 # sourappleOS for RG35XX Pro
 
 sourappleOS is the Mugar-based theme and launcher for the RG35XX Pro running MustardOS 2606.0 Andromeda, build `db2a3bd0`. Keep the official image and the sourappleOS overlay together.
+
+## On the handheld
+
+<img src="docs/screenshots/home.png" alt="SourApple Home with Moonrise wallpaper" width="320"> <img src="docs/screenshots/explore.png" alt="PSP console page in Explore" width="320">
+
+<img src="docs/screenshots/music.png" alt="SourApple Music on RG35XX Pro" width="320"> <img src="docs/screenshots/music-search.png" alt="Controller keyboard in SourApple Music" width="320">
 
 ## Restore to a new card
 
@@ -20,10 +28,14 @@ python3 /mnt/mmc/MUOS/theme/sourapple/explorer/balatro/install-menu.py
 ## Controls
 
 - Home twice opens Quick controls. L1 and R1 switch tabs. Left and Right adjust volume, brightness, or the local track. Put music in `MUSIC/` on the SD card.
-- While browsing consoles or games, Y opens or closes Search. Start opens the keyboard and switches back to the results when the keyboard is open.
+- While browsing consoles or games, Y opens the Search keyboard immediately or closes Search. Start switches between typing and results.
 - Use the paintbrush to edit Home. A picks up or places a tile and Left or Right moves it. Up selects the left, middle or right header region; A toggles icons there and B closes the multi-select list. Each region can show up to four different items, including live Wi-Fi signal bars. Down reaches Wallpaper, Tile style, Font style and Font size. Choose one of the five Live wallpapers for animated PSP-inspired ribbons. The wallpaper pack includes original Balatro-inspired card palettes, retro grids, pixel-art scenes and regular gradients. Y opens tile visibility. Start saves. To add personal PNG, JPEG or WebP wallpapers, place them in `MUOS/wallpapers` and press X in the wallpaper picker.
 - In the Mustard Terminal Codex console, Select shows the keyboard and Start submits the line. `/tui` opens the full-screen Codex interface and `/exit` returns to the shell. The handheld kernel lacks the namespace support required by Codex’s standard Linux sandbox. The dedicated launcher uses full filesystem access.
 - Wave Terminal is listed under Applications and includes an OpenSSH client. `wave connect user@host` opens an SSH session. The future VM connection can also use a `wave-vm` alias in `/mnt/mmc/MUOS/development/wave-terminal/ssh.conf`.
+
+- On Applications, press X on an app to pin it to Home. In Favourites, press Start on a game. To remove an optional tile, select it in Customize and press X.
+- SourApple Music searches openly licensed Jamendo tracks through Openverse. Press A to save a result, then find it under Library. Press X on a saved song to add it to a playlist. Start plays or pauses local music. L1 and R1 switch tabs.
+- Press both volume buttons together to save a screenshot. Open Photos to browse captures on the SD card.
 
 ## Sources
 
@@ -32,6 +44,7 @@ python3 /mnt/mmc/MUOS/theme/sourapple/explorer/balatro/install-menu.py
 - [Epic Cody RG351V theme at the source revision](https://github.com/CodyV59/es-theme-epic-cody-RG351V/tree/b810e33851f2df0f86e9e2570cddab3a40961f8f). Its assets retain their original attribution and CC BY-NC-SA 4.0 terms.
 - [PortMaster Balatro](https://github.com/PortsMaster/PortMaster-New/blob/main/ports/balatro/README.md)
 - [OpenCloud for muOS 0.1.1](https://github.com/sebastianmiletic/opencloud/releases/tag/muos-v0.1.1)
+- [Openverse audio API](https://api.openverse.org/v1/) and [Jamendo](https://www.jamendo.com/)
 - [Libretro gameplay previews](https://github.com/libretro-thumbnails), with image URLs in `source/explorer/preview-attributions.txt`
 
 ## Update an existing WaveOS card
@@ -44,7 +57,7 @@ The installed app and game launchers share the double-Home panel on the handheld
 
 In Configuration → Connectivity → Wi-Fi Network, scan and select detnsw to enter a username and password in the native Wi-Fi profile. The bundle uses PEAP/MSCHAPv2 and trusts the NSW Department of Education certificate only for the `detnsw.win` domain. The root-only credential file is kept on the Linux partition.
 
-Game wallpapers use official artwork from [Balatro](https://www.playbalatro.com/press-kit/), [Pokémon Sword and Shield](https://play.nintendo.com/media/wallpapers/pokemon-sword-shield-wallpaper-download/) and [Sonic Frontiers](https://asia.sega.com/SonicFrontiers/en/wallpaper/). Press Select in Explore to switch between consoles and franchises. The franchise view groups games across consoles without moving ROMs.
+Game wallpapers use official artwork from [Balatro](https://www.playbalatro.com/press-kit/), [Pokémon Sword and Shield](https://play.nintendo.com/media/wallpapers/pokemon-sword-shield-wallpaper-download/) and [Sonic Frontiers](https://asia.sega.com/SonicFrontiers/en/wallpaper/), and [Star Wars Battlefront II (Classic)](https://store.steampowered.com/app/6060/). Press Select in Explore to switch between consoles and franchises. The franchise view groups games across consoles without moving ROMs.
 
 The supplied Apple artwork is in `assets/sourapple.jpg`. Home shows the pixel logo and the bootloader uses the matching full-screen artwork. The update uses the cropped logo as the DVD sprite. Double-tap Power to start it. A single Power tap goes through muOS suspend after the 420 ms gesture window. Each wall bounce has a 5% chance to aim the next pass toward a corner.
 

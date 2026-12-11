@@ -147,10 +147,8 @@ class Display:
         if not self.renderer:
             raise RuntimeError(error())
         logical(self.renderer, 640, 480)
-        font = b"/opt/muos/share/font/NotoSans/NotoSans-SemiBold.ttf"
-        self.fonts = {size: open_font(font, size) for size in (13, 15, 17, 20, 26, 32)}
-        if not all(self.fonts.values()):
-            raise RuntimeError(error())
+        self.fonts = {}
+        self.font_for(15)
         self.textures = OrderedDict()
         self.art = OrderedDict()
         epic_style = ROOT / "epic-cody"
@@ -176,21 +174,29 @@ class Display:
             self.epic_fonts[key] = open_font(os.fsencode(path), size)
         return key if self.epic_fonts[key] else None
 
+    def font_for(self, size):
+        if size not in self.fonts:
+            font = open_font(b"/opt/muos/share/font/NotoSans/NotoSans-SemiBold.ttf", size)
+            if not font:
+                raise RuntimeError(error())
+            self.fonts[size] = font
+        return self.fonts[size]
+
     def text_width_for(self, value, size, face=None):
         width = I()
-        size_text(self.epic_fonts.get(face) or self.fonts[size], value.encode(), C.byref(width), None)
+        size_text(self.epic_fonts.get(face) or self.font_for(size), value.encode(), C.byref(width), None)
         return width.value
 
     def text_width(self, value, face):
         width = I()
-        size_text(self.epic_fonts.get(face) or self.fonts[15], value.encode(), C.byref(width), None)
+        size_text(self.epic_fonts.get(face) or self.font_for(15), value.encode(), C.byref(width), None)
         return width.value
 
     def text(self, value, x, y, size=15, tint=(234, 233, 235), *,
              face=None, align="left", max_width=None):
         key = (value, size, tint, face)
         if key not in self.textures:
-            font = self.epic_fonts.get(face) or self.fonts[size]
+            font = self.epic_fonts.get(face) or self.font_for(size)
             surface = render_text(font, value.encode(), Color(*tint, 255))
             if not surface:
                 return
@@ -209,6 +215,8 @@ class Display:
         width = min(w, max_width) if max_width is not None else w
         if align == "right":
             x -= width
+        elif align == "center":
+            x -= width // 2
         source = C.byref(Rect(0, 0, width, h)) if width < w else None
         copy(self.renderer, tex, source, C.byref(Rect(x, y, width, h)))
 
