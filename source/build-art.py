@@ -69,6 +69,25 @@ for name in ("home", "settings", "clock", "title", "empty", "play", "pause", "pr
         pen.polygon([(11,6),(26,16),(11,26)], fill=palette)
     image.save(icons / (name+".png"))
 
+# Shared artwork for the app tiles and their compact UI glyphs.
+app_glyphs = {}
+for name in ("music", "photos"):
+    glyph = Image.new("RGBA", (160, 160))
+    draw = ImageDraw.Draw(glyph)
+    if name == "music":
+        draw.ellipse((12, 12, 148, 148), fill="#23283e", outline="#d5d0ff", width=5)
+        for inset in (24, 36):
+            draw.arc((inset, inset, 160 - inset, 160 - inset), 195, 278, fill="#7a78a4", width=3)
+            draw.arc((inset, inset, 160 - inset, 160 - inset), 14, 94, fill="#7a78a4", width=3)
+        draw.ellipse((58, 58, 102, 102), fill="#c1b8f4")
+        draw.ellipse((76, 76, 84, 84), fill="#23283e")
+    else:
+        draw.rounded_rectangle((18, 42, 142, 126), 14, fill="#183644", outline="#dceaf1", width=6)
+        draw.rounded_rectangle((49, 28, 91, 49), 5, fill="#dceaf1")
+        draw.ellipse((56, 59, 111, 114), outline="#dceaf1", width=7)
+        draw.ellipse((121, 57, 128, 64), fill="#a7d3de")
+    app_glyphs[name] = glyph
+
 # A compact, legible four-state signal indicator for the customizable Home header.
 for bars in range(4):
     image = Image.new("RGBA", (32, 32))
@@ -205,18 +224,22 @@ for name, photo, title, subtitle in tile_art:
         else:
             lo, hi = ("#171b35", "#504a80") if name == "music" else ("#101e2c", "#356273")
             frame = ImageOps.colorize(Image.linear_gradient("L"), lo, hi).resize((width, art_height))
-            glyph_name = "music" if name == "music" else "fps" if name == "pin-game" else "settings"
-            glyph_path = icons / f"{glyph_name}.png"
-            if glyph_path.exists():
-                with Image.open(glyph_path) as shape:
-                    glyph = shape.convert("RGBA").resize((width // 2, width // 2), Image.Resampling.LANCZOS)
-                    frame.paste(glyph, ((width - glyph.width) // 2, (art_height - glyph.height) // 2), glyph)
+            if name in app_glyphs:
+                size = round(width * .62)
+                glyph = app_glyphs[name].resize((size, size), Image.Resampling.LANCZOS)
+                frame.paste(glyph, ((width - size) // 2, (art_height - size) // 2), glyph)
+            elif name == "pin-app":
+                with Image.open(icons / "settings.png") as shape:
+                    size = width // 2
+                    glyph = shape.convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)
+                frame.paste(glyph, ((width - size) // 2, (art_height - size) // 2), glyph)
             else:
                 pen = ImageDraw.Draw(frame)
-                r = width // 6
+                radius = width // 6
                 x, y = width // 2, art_height // 2
-                pen.rounded_rectangle((x - r * 2, y - r, x + r * 2, y + r), radius=r // 2, outline="#e3e8f9", width=3)
-                pen.ellipse((x-r//2, y-r//2, x+r//2, y+r//2), outline="#e3e8f9", width=3)
+                pen.rounded_rectangle((x - radius * 2, y - radius, x + radius * 2, y + radius),
+                                      radius=radius // 2, outline="#e3e8f9", width=3)
+                pen.ellipse((x-radius//2, y-radius//2, x+radius//2, y+radius//2), outline="#e3e8f9", width=3)
         tile = Image.new("RGB", (width, height), "#f5f5f7")
         tile.paste(frame, (0, 0))
         draw = ImageDraw.Draw(tile)
