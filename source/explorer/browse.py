@@ -249,7 +249,7 @@ class Browser:
         title, section, path = rows[self.item]
         artwork = self.artwork(path)
         if not self.image(artwork, 177, 0, 463, 480, cover=True):
-            slot = self.platform_art.get(kind, "arcade")
+            slot = self.platform_art.get(section, "arcade")
             fallback = ROOT / "art" / f"{slot}.png"
             self.image(fallback, 177, 0, 463, 480, cover=True)
         set_blend_mode(d.renderer, 1)
