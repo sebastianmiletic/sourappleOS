@@ -62,7 +62,6 @@ class BalatroModSelectionTests(unittest.TestCase):
     def test_legacy_multiplayer_can_be_disabled_but_not_reenabled(self):
         for name in ("Steamodded", "Multiplayer"):
             (mods.ACTIVE / name).mkdir()
-        mods.toggle("Multiplayer")
         mods.apply_selection()
         self.assertEqual(mods.folders(mods.ACTIVE), {"Steamodded"})
         with self.assertRaisesRegex(ValueError, "retired"):

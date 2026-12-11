@@ -112,6 +112,8 @@ def apply_compatibility():
 
 def apply_selection():
     desired = staged_selection()
+    # The retired BMM package injects an unconditional startup error.
+    desired.discard("Multiplayer")
     available = folders(ACTIVE) | folders(STAGED) | folders(UPDATES)
     if not desired <= available:
         raise ValueError("A selected mod is no longer available.")
