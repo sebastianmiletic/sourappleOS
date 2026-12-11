@@ -348,7 +348,17 @@ def monitor(emulator, argv):
     if os.environ.get("SOURAPPLE_PANEL_OWNER"):
         return subprocess.call(argv)
     environment = dict(os.environ, SOURAPPLE_PANEL_OWNER="1")
+    owner = os.getppid()
     child = subprocess.Popen(argv, env=environment, process_group=0)
+
+    def stop_group():
+        group_signal(signal.SIGCONT)
+        group_signal(signal.SIGTERM)
+        try:
+            return child.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            group_signal(signal.SIGKILL)
+            return child.wait()
 
     def group_signal(sig):
         try:
@@ -414,6 +424,8 @@ def monitor(emulator, argv):
     gesture = Gesture()
     try:
         while child.poll() is None:
+            if owner != 1 and os.getppid() != owner:
+                return stop_group()
             if keys.fd is not None:
                 now = time.monotonic()
                 if now >= next_sample and last_press is None and emulator in ("Game", "Pickles"):
@@ -429,10 +441,12 @@ def monitor(emulator, argv):
                         except OSError as error:
                             print(f"Pickles action unavailable: {error}", file=sys.stderr)
             else:
-                return child.wait()
+                try:
+                    return child.wait(timeout=.25)
+                except subprocess.TimeoutExpired:
+                    pass
     except KeyboardInterrupt:
-        group_signal(signal.SIGTERM)
-        return child.wait()
+        return stop_group()
     finally:
         if keys.fd is not None:
             os.close(keys.fd)

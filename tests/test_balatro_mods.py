@@ -25,7 +25,7 @@ class BalatroModSelectionTests(unittest.TestCase):
         mods.LOADER.touch()
 
     def test_each_imported_mod_can_be_enabled_and_disabled(self):
-        names = ("Steamodded", "Talisman", "Amulet", "Cryptid", "HandyBalatro", "Multiplayer",
+        names = ("Steamodded", "Talisman", "Amulet", "Cryptid", "HandyBalatro",
                  "BMM-Compat", "Deck Creator", "GlowypumpkinCommunityDeck")
         for name in names:
             folder = mods.STAGED / name
@@ -57,3 +57,13 @@ class BalatroModSelectionTests(unittest.TestCase):
         mods.toggle("Amulet")
         mods.apply_selection()
         self.assertEqual(mods.folders(mods.ACTIVE), {"Steamodded"})
+
+
+    def test_legacy_multiplayer_can_be_disabled_but_not_reenabled(self):
+        for name in ("Steamodded", "Multiplayer"):
+            (mods.ACTIVE / name).mkdir()
+        mods.toggle("Multiplayer")
+        mods.apply_selection()
+        self.assertEqual(mods.folders(mods.ACTIVE), {"Steamodded"})
+        with self.assertRaisesRegex(ValueError, "retired"):
+            mods.toggle("Multiplayer")

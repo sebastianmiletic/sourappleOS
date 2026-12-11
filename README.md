@@ -34,7 +34,7 @@ python3 /mnt/mmc/MUOS/theme/sourapple/explorer/balatro/install-menu.py
 - Wave Terminal is listed under Applications and includes an OpenSSH client. `wave connect user@host` opens an SSH session. The future VM connection can also use a `wave-vm` alias in `/mnt/mmc/MUOS/development/wave-terminal/ssh.conf`.
 
 - On Applications, press X on an app to pin it to Home. In Favourites, press Start on a game. To remove an optional tile, select it in Customize and press X.
-- SourApple Music searches openly licensed Jamendo tracks through Openverse. Press A to save a result, then find it under Library. Press X on a saved song to add it to a playlist. Start plays or pauses local music. L1 and R1 switch tabs.
+- SourApple Music searches locally saved files, Openverse downloads and Apple’s music catalog. Press A to play a local song, download a licensed track, or stream a catalog preview. Press X on a local song or catalog entry to add it to a playlist. Files copied to the SD card’s MUSIC folder play offline. Start plays or pauses. L1 and R1 switch tabs.
 - Press both volume buttons together to save a screenshot. Open Photos to browse captures on the SD card.
 
 ## Sources
@@ -43,7 +43,7 @@ python3 /mnt/mmc/MUOS/theme/sourapple/explorer/balatro/install-menu.py
 - [MustardOS frontend source at the build revision](https://github.com/MustardOS/frontend/tree/876f00d5499a2f6a5e76e52c2b711b478980feb2)
 - [Epic Cody RG351V theme at the source revision](https://github.com/CodyV59/es-theme-epic-cody-RG351V/tree/b810e33851f2df0f86e9e2570cddab3a40961f8f). Its assets retain their original attribution and CC BY-NC-SA 4.0 terms.
 - [PortMaster Balatro](https://github.com/PortsMaster/PortMaster-New/blob/main/ports/balatro/README.md)
-- [OpenCloud for muOS 0.1.1](https://github.com/sebastianmiletic/opencloud/releases/tag/muos-v0.1.1)
+- [OpenCloud for muOS 0.1.5](https://github.com/sebastianmiletic/opencloud/releases/tag/muos-v0.1.5)
 - [Openverse audio API](https://api.openverse.org/v1/) and [Jamendo](https://www.jamendo.com/)
 - [Libretro gameplay previews](https://github.com/libretro-thumbnails), with image URLs in `source/explorer/preview-attributions.txt`
 
@@ -61,11 +61,11 @@ Game wallpapers use official artwork from [Balatro](https://www.playbalatro.com/
 
 The supplied Apple artwork is in `assets/sourapple.jpg`. Home shows the pixel logo and the bootloader uses the matching full-screen artwork. The update uses the cropped logo as the DVD sprite. Double-tap Power to start it. A single Power tap goes through muOS suspend after the 420 ms gesture window. Each wall bounce has a 5% chance to aim the next pass toward a corner.
 
-OpenCloud for muOS 0.1.1 is bundled as a package and launches from its Home tile. Saved account activity uses OpenCloud’s own device sign-in. The restore script uses the device's FFmpeg for streaming. GitHub is the official CLI in a terminal launcher and needs its own sign-in. YouTube searches public videos and hands supported streams to the built-in player.
+OpenCloud for muOS 0.1.5 is bundled as a package and launches from its Home tile. Saved account activity uses OpenCloud’s own device sign-in. The restore script uses the device's FFmpeg for streaming. GitHub is the official CLI in a terminal launcher and needs its own sign-in. YouTube searches public videos and hands supported streams to the built-in player.
 
 The Sharky Pro display demo uses a decorative Bruce-style menu. Only the highlighted menu item changes; selecting it launches no features or tools. Its UI attribution and AGPL-3.0 license are included alongside the source.
 
-The Balatro overlay includes the Quick controls and Game tabs, opened with two Home presses. The Mods screen stages changes and shows Restart Balatro when the selection changes. Steamodded and the ARM64 Lovely loader were tested in the actual PortMaster game. Compatibility fixes for the small-screen HUD apply when Balatro starts. The individual add-ons still have their own requirements.
+The Balatro overlay includes the Quick controls and Game tabs, opened with two Home presses. The Mods screen stages changes and shows Restart Balatro when the selection changes. Steamodded and the ARM64 Lovely loader were tested in the actual PortMaster game. Compatibility fixes for the small-screen HUD apply when Balatro starts. The retired Multiplayer add-on is disabled because its Balatro Mod Manager package aborts at startup. The current online mod requires Steam sign-in. [Official Multiplayer installation guide](https://balatromp.com/download)
 
 The ARM64 Lovely library is in `packages/liblovely-waveos-aarch64.so`. After restoring the theme and installing and launching PortMaster Balatro for the first time, copy the library to the device and run `sh /mnt/mmc/MUOS/theme/sourapple/explorer/balatro/enable-loader.sh /path/to/liblovely-waveos-aarch64.so`.
 

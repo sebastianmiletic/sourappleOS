@@ -1,4 +1,5 @@
 """Local music library and Openverse downloads for SourApple Music."""
+from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import hashlib
 import json
@@ -59,9 +60,14 @@ def save_playlist(name, track=None):
     data = playlists()
     files = data.setdefault(name, [])
     if track is not None:
-        relative = str(Path(track).relative_to(ROOT))
-        if relative not in files:
-            files.append(relative)
+        if isinstance(track, dict):
+            entry = {key: track[key] for key in ("title", "creator", "store_id", "store_url") if key in track}
+            exists = any(isinstance(item, dict) and item.get("store_id") == entry["store_id"] for item in files)
+        else:
+            entry = str(Path(track).relative_to(ROOT))
+            exists = entry in files
+        if not exists:
+            files.append(entry)
     write_json(SETTINGS / "playlists.json", data)
 
 
@@ -71,9 +77,11 @@ def fetch(url):
     return urlopen(Request(url, headers={"User-Agent": USER_AGENT}), timeout=12)
 
 
-def search(query):
-    params = urlencode({"q": query, "category": "music", "page_size": 20, "source": "jamendo"})
-    with fetch("https://api.openverse.org/v1/audio/?" + params) as response:
+def open_music(query, source=None):
+    params = {"q": query, "category": "music", "page_size": 20}
+    if source:
+        params["source"] = source
+    with fetch("https://api.openverse.org/v1/audio/?" + urlencode(params)) as response:
         payload = json.loads(response.read(1024 * 1024))
     tracks = []
     for track in payload.get("results", []):
@@ -87,7 +95,60 @@ def search(query):
     return tracks
 
 
+def store_music(query=None, store_id=None):
+    params = {"country": "au", "entity": "song"}
+    if store_id:
+        params["id"] = store_id
+    else:
+        params.update(term=query, limit=30)
+    endpoint = "lookup" if store_id else "search"
+    with fetch("https://itunes.apple.com/" + endpoint + "?" + urlencode(params)) as response:
+        payload = json.loads(response.read(2 * 1024 * 1024))
+    results = []
+    for row in payload.get("results", []):
+        preview_url = urlparse(row.get("previewUrl", ""))
+        host = preview_url.hostname or ""
+        preview = (preview_url.geturl() if preview_url.scheme == "https" and
+                   (host.endswith(".itunes.apple.com") or host.endswith(".mzstatic.com")) else "")
+        if row.get("kind") == "song" and row.get("trackId"):
+            results.append({
+                "title": row["trackName"], "creator": row["artistName"], "store_id": row["trackId"],
+                "store_url": row.get("trackViewUrl", ""), "preview": preview,
+            })
+    return results
+
+
+def search(query):
+    errors = []
+    sources = []
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for task in (pool.submit(store_music, query), pool.submit(open_music, query),
+                     pool.submit(open_music, query, "jamendo")):
+            try:
+                sources.append(task.result())
+            except (OSError, ValueError) as error:
+                errors.append(error)
+                sources.append([])
+    if len(errors) == len(sources):
+        raise OSError("Music search is unavailable. Check Wi-Fi and try again.")
+    catalog, downloadable, jamendo = sources
+    licensed = {track["url"]: track for track in [*jamendo, *downloadable]}
+    return [*catalog[:8], *licensed.values(), *catalog[8:]]
+
+
+def preview(track):
+    url = track.get("preview")
+    if not url:
+        results = store_music(store_id=track["store_id"])
+        url = results[0].get("preview") if results else None
+    if not url:
+        raise ValueError("Preview unavailable. Import a purchased audio file to play offline.")
+    return player("preview", url, title=track["title"])
+
+
 def download(track, progress):
+    if not track.get("license_url"):
+        raise ValueError("This source offers a preview only.")
     original = track["url"]
     extension = "." + track["filetype"].lower()
     if extension not in FORMATS:
@@ -139,7 +200,7 @@ def current():
     return {}
 
 
-def player(action, path=None, queue=None):
+def player(action, path=None, queue=None, *, title=None):
     with Path("/run/waveos-music.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         state = current()
@@ -153,12 +214,15 @@ def player(action, path=None, queue=None):
                 os.kill(state["pid"], signal.SIGCONT)
                 os.kill(state["pid"], signal.SIGTERM)
             state = {}
-        elif paths:
+        elif paths or action == "preview":
             index = paths.index(Path(state["filename"])) if state and Path(state["filename"]) in paths else -1
             offset = -1 if action == "previous" else 1
-            selected = Path(path) if path else paths[(index + offset) % len(paths)]
-            if not selected.is_file() or not selected.is_relative_to(ROOT):
-                raise ValueError("The song is no longer in Music.")
+            if action == "preview":
+                selected = path
+            else:
+                selected = Path(path) if path else paths[(index + offset) % len(paths)]
+                if not selected.is_file() or not selected.is_relative_to(ROOT):
+                    raise ValueError("The song is no longer in Music.")
             if state:
                 os.kill(state["pid"], signal.SIGCONT)
                 os.kill(state["pid"], signal.SIGTERM)
@@ -170,8 +234,9 @@ def player(action, path=None, queue=None):
                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                     stderr=subprocess.DEVNULL, start_new_session=True, env=env)
             state = {"pid": proc.pid, "filename": str(selected), "paused": False,
-                     "queue": [str(item) for item in paths], "started": time.monotonic()}
+                     "queue": [str(item) for item in paths], "started": time.monotonic(),
+                     "title": title, "preview": action == "preview"}
         write_json(STATE, state)
-        title = Path(state["filename"]).stem.split(" [")[0] if state else "No tracks"
+        title = (state.get("title") or Path(state["filename"]).stem.split(" [")[0]) if state else "No tracks"
         NOW_PLAYING.write_text(("Paused · " if state.get("paused") else "") + title)
         return state

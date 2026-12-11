@@ -21,7 +21,6 @@ CATALOGUE = {
     "Talisman": ("MathIsFun0/Talisman", "main"),
     "Cryptid": ("SpectralPack/Cryptid", "main"),
     "Amulet": ("frostice482/amulet", "main"),
-    "Multiplayer": ("Balatro-Multiplayer/BalatroMultiplayer", "main"),
     "HandyBalatro": ("SleepyG11/HandyBalatro", "main"),
 }
 
@@ -131,6 +130,8 @@ def toggle(name):
     available = folders(ACTIVE) | folders(STAGED) | folders(UPDATES)
     if name not in available:
         raise ValueError("Mod is unavailable.")
+    if name == "Multiplayer" and name not in desired:
+        raise ValueError("Legacy Multiplayer is retired. Current online play requires Steam.")
     if name in desired:
         if name == "Steamodded":
             desired.clear()

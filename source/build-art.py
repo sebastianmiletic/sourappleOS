@@ -197,11 +197,13 @@ tile_art = (
     ("pin-game", None, "", "Game"),
 )
 for name, photo, title, subtitle in tile_art:
-    for suffix, (width, height) in {
-        "": (268, 352), "-bright": (166, 217), "-compact": (230, 302), "-side": (166, 217)
+    for suffix, (footer_y, dim) in {
+        "": (255, 255), "-compact": (219, 255), "-bright": (157, 191), "-side": (157, 140)
     }.items():
-        footer = round(height * .25)
-        art_height = height - footer
+        alpha = Image.open(project / "assets/home-tile-masks" / f"apps{suffix}.png")
+        left, top, right, bottom = alpha.point(lambda value: 255 if value == 255 else 0).getbbox()
+        width = right - left
+        art_height = footer_y - top
         if photo:
             with Image.open(project / "assets" / photo) as source:
                 frame = ImageOps.fit(ImageOps.exif_transpose(source).convert("RGB"), (width, art_height),
@@ -240,16 +242,20 @@ for name, photo, title, subtitle in tile_art:
                 pen.rounded_rectangle((x - radius * 2, y - radius, x + radius * 2, y + radius),
                                       radius=radius // 2, outline="#e3e8f9", width=3)
                 pen.ellipse((x-radius//2, y-radius//2, x+radius//2, y+radius//2), outline="#e3e8f9", width=3)
-        tile = Image.new("RGB", (width, height), "#f5f5f7")
-        tile.paste(frame, (0, 0))
+        tile = Image.new("RGB", alpha.size, "#000000")
+        tile.paste(frame, (left, top))
         draw = ImageDraw.Draw(tile)
-        scale = width / 268
-        draw.text((round(15 * scale), art_height + round(11 * scale)), title.upper(), fill="#191a20",
-                  font=ImageFont.load_default(round(26 * scale)), stroke_width=1)
-        draw.text((round(15 * scale), art_height + round(42 * scale)), subtitle, fill="#50515a",
-                  font=ImageFont.load_default(round(15 * scale)))
-        alpha = Image.new("L", (width, height))
-        ImageDraw.Draw(alpha).rounded_rectangle((0, 0, width - 1, height - 1), 12, fill=255)
+        draw.rectangle((left, footer_y, right - 1, bottom - 1), fill="#ffffff")
+        scale = width / 224
+        label = ImageFont.load_default(round(25 * scale))
+        while title and label.getlength(title.upper()) + 20 * scale > width:
+            label = ImageFont.load_default(label.size - 1)
+        draw.text((left + round(10 * scale), footer_y + round(12 * scale)), title.upper(), fill="#131318",
+                  font=label, stroke_width=1)
+        draw.text((left + round(10 * scale), footer_y + round(40 * scale)), subtitle, fill="#4a4b51",
+                  font=ImageFont.load_default(round(14 * scale)))
+        if dim != 255:
+            tile = tile.point(lambda value: value * dim // 255)
         tile.putalpha(alpha)
         tile.save(tiles / f"{name}{suffix}.png", optimize=True)
 

@@ -55,7 +55,7 @@ local function quickAction(direction, row)
         _G.waveos_control_worker=worker
     end
 end
-local catalogue = {'Steamodded', 'Amulet', 'Cryptid', 'HandyBalatro', 'Multiplayer', 'Talisman'}
+local catalogue = {'Steamodded', 'Amulet', 'Cryptid', 'HandyBalatro', 'Talisman'}
 local font = {}
 local function read(name)
     local file = io.open(saves..name, 'r')

@@ -1,19 +1,20 @@
 """Controller-first interface for local and downloadable music."""
 from pathlib import Path
+import re
 import queue
 import threading
 import time
 
 import music_store as store
 
-BG = (18, 20, 28)
-SURFACE = (27, 30, 42)
-FOCUS = (46, 48, 68)
-LINE = (53, 57, 72)
-ACCENT = (193, 187, 245)
-TEXT = (241, 239, 248)
-MUTED = (174, 179, 198)
-INK = (26, 24, 38)
+BG = (0, 0, 0)
+SURFACE = (15, 15, 16)
+FOCUS = (33, 34, 35)
+LINE = (49, 50, 51)
+ACCENT = (179, 240, 181)
+TEXT = (249, 249, 248)
+MUTED = (180, 183, 179)
+INK = (14, 20, 14)
 ICONS = Path(__file__).resolve().parent.parent / "quick-icons"
 KEYS = ("1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm .'")
 TABS = ("Home", "Download", "Library")
@@ -26,6 +27,7 @@ class Music:
         self.query = self.text = self.message = ""
         self.keyboard = None
         self.results = []
+        self.local_results = []
         self.playlist = None
         self.pending_track = None
         self.pick_playlist = False
@@ -50,12 +52,16 @@ class Music:
             self.message = "Finish the current request first"
             return
         self.bytes = (0, 0)
-        self.message = "Searching…" if operation == "search" else "Downloading…"
+        self.message = {"search": "Searching…", "preview": "Opening preview…", "download": "Downloading…"}[operation]
 
         def run():
             try:
-                result = (store.search(argument) if operation == "search"
-                          else store.download(argument, lambda size, length: self.events.put(("progress", (size, length)))))
+                if operation == "search":
+                    result = store.search(argument)
+                elif operation == "preview":
+                    result = store.preview(argument)
+                else:
+                    result = store.download(argument, lambda size, length: self.events.put(("progress", (size, length))))
                 self.events.put((operation, result))
             except (OSError, ValueError, RuntimeError) as error:
                 self.events.put(("error", str(error)))
@@ -74,16 +80,46 @@ class Music:
                     ("Play or pause", "Play through the SD-card library", "music"),
                     ("Browse library", "Open your songs and playlists", "library")]
         if self.tab == 1:
-            return [("Search music", self.query or "Enter a title or artist", "search"),
-                    *((t["title"], f"{t.get('creator') or 'Unknown artist'} · {t['license'].upper()}", t)
-                      for t in self.results)]
+            return [("Search music", self.query or "Songs, artists and saved files", "search"),
+                    *((path.stem.split(" [")[0], "On this device", path) for path in self.local_results),
+                    *((track["title"], self.track_detail(track), track) for track in self.results)]
         lists = store.playlists()
         tracks = self.queue_files
         if self.playlist:
-            tracks = [store.ROOT / path for path in lists.get(self.playlist, []) if (store.ROOT / path).is_file()]
+            result = []
+            for entry in lists.get(self.playlist, []):
+                if isinstance(entry, dict):
+                    local = self.local_copy(entry)
+                    detail = "On this device" if local else self.track_detail(entry)
+                    result.append((entry["title"], detail, local or entry))
+                elif isinstance(entry, str):
+                    path = store.ROOT / entry
+                    if path.is_file():
+                        result.append((path.stem.split(" [")[0], "On this device", path))
+            return result
         prefix = ([] if self.playlist else [("New playlist", "Create an offline playlist", "new"),
                    *((name, f"{len(paths)} tracks", ("playlist", name)) for name, paths in lists.items())])
         return prefix + [(path.stem.split(" [")[0], path.suffix[1:].upper(), path) for path in tracks]
+
+    def local_copy(self, track):
+        def key(value):
+            return re.sub(r"[^\w]+", "", value.casefold())
+
+        title = re.split(r"\s*\(feat\.", track["title"], maxsplit=1, flags=re.I)[0]
+        artist = track["creator"].split(" & ")[0]
+        title_key, artist_key = key(title), key(artist)
+        for path in self.queue_files:
+            context = key(str(path.relative_to(store.ROOT)))
+            filename = key(re.sub(r"^\d+\s*[-_.]?\s*", "", path.stem))
+            if artist_key in context and filename in (title_key, artist_key + title_key, title_key + artist_key):
+                return path
+        return None
+
+    def track_detail(self, track):
+        artist = track.get("creator") or "Unknown artist"
+        if track.get("store_id"):
+            return f"{artist}  ·  Apple preview"
+        return f"{artist}  ·  {track['license'].upper()} download"
 
     def input_text(self, purpose, value=""):
         self.keyboard, self.text, self.row, self.column = purpose, value, 0, 0
@@ -104,6 +140,10 @@ class Music:
                 if purpose == "search" and self.text.strip():
                     self.query = self.text.strip()
                     self.set_tab(1)
+                    terms = self.query.casefold().split()
+                    self.local_results = [path for path in store.audio_files()
+                                          if all(term in path.stem.casefold() for term in terms)]
+                    self.results = []
                     self.start_job("search", self.query)
                 elif purpose == "playlist" and self.text.strip():
                     store.save_playlist(self.text, self.pending_track)
@@ -142,7 +182,8 @@ class Music:
         if key in ("up", "down"):
             self.index = (self.index + (1 if key == "down" else -1)) % len(rows)
         value = rows[self.index][2]
-        if key == "edit" and isinstance(value, Path):
+        if key == "edit" and not self.pick_playlist and (isinstance(value, Path) or
+                isinstance(value, dict) and value.get("store_id")):
             self.pending_track = value
             self.pick_playlist = True
             self.index = 0
@@ -156,7 +197,7 @@ class Music:
             elif value == "new":
                 self.input_text("playlist")
             elif isinstance(value, dict):
-                self.start_job("download", value)
+                self.start_job("preview" if value.get("store_id") else "download", value)
             elif isinstance(value, tuple):
                 self.playlist, self.index = value[1], 0
             elif isinstance(value, Path):
@@ -179,19 +220,23 @@ class Music:
             elif kind == "search":
                 self.results = data
                 if self.tab == 1 and not self.keyboard:
-                    self.index = 1 if data else 0
-                self.message = "" if data else "No matching tracks"
+                    self.index = 1 if data or self.local_results else 0
+                self.message = "" if data or self.local_results else "No matching tracks"
             elif kind == "download":
                 self.bytes = (0, 0)
                 self.message = f"Saved {data.stem.split(' [')[0]}"
+                if self.tab == 2:
+                    self.queue_files = store.audio_files()
+            elif kind == "preview":
+                self.message = ""
             else:
                 self.bytes = (0, 0)
                 self.message = data
         self.refresh = time.monotonic() + .75
         d = self.screen
         d.box(0, 0, 640, 480, BG)
-        d.image(ICONS / "music.png", 24, 19, 27, 27)
-        d.text("SourApple Music", 62, 17, 24, TEXT)
+        d.text("SourApple Music", 23, 16, 26, TEXT)
+        d.text("L1 / R1", 615, 22, 14, MUTED, align="right")
         d.box(0, 99, 640, 1, LINE)
         for index, tab in enumerate(TABS):
             x = 23 + index * 115
@@ -200,7 +245,7 @@ class Music:
                 d.box(x, 60, 106, 34, FOCUS)
                 d.box(x, 97, 106, 2, ACCENT)
             d.text(tab, x + 53, 65, 18, TEXT if active else MUTED, align="center")
-        d.text("L1 / R1", 614, 70, 14, MUTED, align="right")
+
         if self.keyboard:
             self.draw_keyboard()
             return
@@ -215,7 +260,7 @@ class Music:
             if self.pick_playlist or self.playlist:
                 label = "Add to playlist" if self.pick_playlist else self.playlist
             elif self.tab == 1:
-                label = f"{len(self.results)} tracks found" if self.query else "Find a song"
+                label = f"{len(self.results) + len(self.local_results)} results" if self.query else "Find a song"
             else:
                 label = "On this device"
             d.text(label, 24, 113, 17, MUTED, max_width=510)
@@ -231,7 +276,10 @@ class Music:
                     d.box(29, y + 41, 582, 1, LINE)
                 d.text(title, 35, y + 2, 17, TEXT, max_width=479)
                 d.text(detail, 35, y + 21, 14, MUTED, max_width=479)
-                action = "Save" if isinstance(value, dict) else "Play" if isinstance(value, Path) else "Open"
+                if isinstance(value, dict):
+                    action = "Preview" if value.get("store_id") else "Save"
+                else:
+                    action = "Play" if isinstance(value, Path) else "Open"
                 if focused:
                     d.text(action, 603, y + 10, 15, ACCENT, align="right")
             if self.tab == 1 and not self.results and not self.query:
@@ -247,25 +295,26 @@ class Music:
             d.box(0, 371, min(640, int(640 * size / total)), 2, ACCENT)
         d.box(23, 384, 40, 40, FOCUS)
         d.image(ICONS / "music.png", 31, 391, 24, 24)
-        title = Path(active["filename"]).stem.split(" [")[0] if active else "Nothing playing"
+        title = (active.get("title") or Path(active["filename"]).stem.split(" [")[0]) if active else "Nothing playing"
         d.text(title, 76, 380, 18, TEXT, max_width=460)
-        detail = self.message or ("Paused" if active.get("paused") else "Playing offline" if active else "Saved songs play offline")
+        detail = self.message or ("Paused" if active.get("paused") else "Apple preview" if active.get("preview")
+                                  else "Playing offline" if active else "Saved songs play offline")
         d.text(detail, 76, 406, 14, MUTED, max_width=460)
         d.image(ICONS / ("pause.png" if active and not active.get("paused") else "play.png"), 575, 390, 27, 27)
         hint = "A Select     Start Play / Pause     B Back"
-        if self.tab == 2 and not self.pick_playlist:
-            hint = "A Play / Open     X Add to playlist     Start Play / Pause     B Back"
+        if self.tab in (1, 2) and not self.pick_playlist:
+            hint = "A Open     X Add to playlist     Start Play / Pause     B Back"
         d.text(hint, 24, 453, 14, MUTED)
 
     def draw_home(self, active):
         d = self.screen
-        d.text("Your music", 23, 122, 34, TEXT)
+        d.text("Your music", 23, 123, 38, TEXT)
         count = len(self.queue_files)
         lists = len(store.playlists())
         status = f"{count} {'song' if count == 1 else 'songs'}  ·  {lists} {'playlist' if lists == 1 else 'playlists'}"
         d.text(status, 26, 169, 17, MUTED)
         if not count:
-            d.text("Find a track and save it for offline listening.", 26, 192, 15, MUTED)
+            d.text("Search the catalog or copy your audio files to MUSIC.", 26, 195, 15, MUTED)
         for index, (title, _, _) in enumerate(self.rows()):
             y = 233 + index * 42
             focused = index == self.index

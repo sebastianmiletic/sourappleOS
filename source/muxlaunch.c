@@ -1227,8 +1227,9 @@ static void home_slide_frame(void *strip, int32_t position) {
         lv_obj_set_y(card, 170 - height / 2);
         lv_obj_t *title = home_pin_labels[i];
         if (title) {
-            lv_obj_set_width(title, width - 24);
-            lv_obj_set_pos(title, 12, height - (int) (height * .19));
+            const int inset = width * 12 / 100;
+            lv_obj_set_width(title, width - inset * 2);
+            lv_obj_set_pos(title, inset, height * 76 / 100);
         }
     }
 }

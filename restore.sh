@@ -77,6 +77,7 @@ if [ -f "$stage/OpenCloud-muOS.muxapp" ]; then
     sh -n "$stage/opencloud-launch.sh"
     cp "$stage/opencloud-launch.sh" /mnt/mmc/MUOS/application/OpenCloud/mux_launch.sh
     chmod 755 /mnt/mmc/MUOS/application/OpenCloud/mux_launch.sh
+    cp -p /mnt/mmc/MUOS/application/OpenCloud/mux_launch.sh /mnt/mmc/MUOS/application/OpenCloud/mux_launch.native.sh
 fi
 if [ -f "$stage/overlay/mnt/mmc/MUOS/logo/WaveOS.png" ]; then
     cp "$stage/overlay/mnt/mmc/MUOS/logo/WaveOS.png" /mnt/mmc/MUOS/logo/
