@@ -47,6 +47,7 @@ class Browser:
         self.transition_started = 0
         self.keyboard = mode == "search"
         self.results = []
+        self.search_games = None
         self.lookup = {}
         try:
             self.notes = json.loads((ROOT / "game-notes.json").read_text())
@@ -96,10 +97,13 @@ class Browser:
             self.results = [(title, "App", value) for title, value in self.apps]
             return
         results = [(title, "App", value) for title, value in self.apps if all(t in clean(title) for t in tokens)]
-        for path, (system, _) in self.lookup.items():
-            title = display_title(path)
-            if all(token in clean(title) for token in tokens):
-                results.append((title, system, path))
+        if self.search_games is None:
+            self.search_games = []
+            for path, (system, _) in self.lookup.items():
+                title = display_title(path)
+                self.search_games.append((clean(title), title, system, path))
+        results.extend((title, system, path) for key, title, system, path in self.search_games
+                       if all(token in key for token in tokens))
         self.results = results
 
     def line(self, value, x, y, width, size=17, tint=LIGHT):
