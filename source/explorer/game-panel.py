@@ -110,9 +110,10 @@ def draw_quick(screen, selection, cpu):
 
 def draw_panel(screen, tab, selection, cpu, label, options=(), game_selection=0, metadata=None):
     rounded(screen, 0, 0, 376, 480, 12, INK)
-    for index, symbol in enumerate(("settings", "fps")):
+    symbols = ("settings", "fps") if options else ("settings",)
+    for index, symbol in enumerate(symbols):
         x = 19 + index * 56
-        if index == tab:
+        if options and index == tab:
             rounded(screen, x, 12, 48, 34, 7, FOCUS)
         icon(screen, symbol, x + 12, 17, 24)
     screen.text(time.strftime("%H:%M"), 216, 19, 17)
@@ -133,7 +134,8 @@ def draw_panel(screen, tab, selection, cpu, label, options=(), game_selection=0,
             if index == game_selection:
                 rounded(screen, 19, y, 337, 41, 8, FOCUS)
             screen.text(title, 34, y + 11, 17)
-    screen.text("L/R Tabs     A Select     B Back", 22, 449, 15)
+    hint = "L/R Tabs     A Select     B Back" if options else "D-pad Adjust     A Select     B Back"
+    screen.text(hint, 22, 449, 15)
 
 def number(path):
     value = gfx.read(path)
@@ -158,13 +160,23 @@ def pickles_command(command):
         os.close(fd)
 
 
-def close_pickles_menu():
-    # Pickles may see the first Home tap. Back dismisses its pause screen after
-    # the overlay releases the controller, leaving the game at its prior frame.
+def send_buttons(*keys):
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as controller:
-        controller.sendto(b"b 1", "/run/muinput/remote.sock")
-        time.sleep(.06)
-        controller.sendto(b"b 0", "/run/muinput/remote.sock")
+        pressed = []
+        try:
+            for key in keys:
+                controller.sendto(f"{key} 1".encode(), "/run/muinput/remote.sock")
+                pressed.append(key)
+                time.sleep(.09)
+        finally:
+            for key in reversed(pressed):
+                controller.sendto(f"{key} 0".encode(), "/run/muinput/remote.sock")
+                time.sleep(.09)
+
+
+def close_pickles_menu():
+    # Pickles may see the first Home tap before the overlay has the controller.
+    send_buttons("b")
     for _ in range(8):
         if pickles_state().get("menu") == 0:
             return True
@@ -172,17 +184,31 @@ def close_pickles_menu():
     return False
 
 
-def panel(emulator, restore_play):
+def framebuffer_mode():
+    try:
+        stride = int((SYSTEM / "stride").read_text())
+        bits = int((SYSTEM / "bits_per_pixel").read_text())
+        x, y = map(int, (SYSTEM / "pan").read_text().split(","))
+        if x == 0 and (bits, stride) in ((16, 1280), (32, 2560)):
+            return bits, stride, y
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def panel(emulator, restore_play, session):
     from browse import HomeInput
 
     # Draw off-screen. A second fbcon window would switch the emulator's display mode.
     screen = gfx.Display(offscreen=True)
     pixel_format = gfx.api(gfx.SDL, "SDL_MasksToPixelFormatEnum", gfx.U, gfx.I, gfx.U, gfx.U, gfx.U, gfx.U)
     read_pixels = gfx.api(gfx.SDL, "SDL_RenderReadPixels", gfx.I, gfx.P, gfx.P, gfx.U, gfx.P, gfx.I)
-    stride = int((SYSTEM / "stride").read_text())
-    offset_x, offset_y = map(int, (SYSTEM / "pan").read_text().split(","))
-    if stride != 2560 or offset_x or (SYSTEM / "bits_per_pixel").read_text().strip() != "32":
-        raise RuntimeError("The emulator framebuffer is not in the supported 640×480 format")
+    mode = framebuffer_mode()
+    if mode is None:
+        screen.close()
+        return
+    bits, stride, offset_y = mode
+    pixel_bytes = bits // 8
     fb = os.open("/dev/fb0", os.O_RDWR)
     position = offset_y * stride
     original = os.pread(fb, stride * 480, position)
@@ -191,7 +217,8 @@ def panel(emulator, restore_play):
         screen.close()
         return
     pixels = (gfx.B * (stride * 480))()
-    format_id = pixel_format(32, 0xff0000, 0x00ff00, 0x0000ff, 0)
+    masks = (0xff0000, 0x00ff00, 0x0000ff) if bits == 32 else (0xf800, 0x07e0, 0x001f)
+    format_id = pixel_format(bits, *masks, 0)
     controller = HomeInput()
     if controller.fd is None:
         screen.close()
@@ -205,7 +232,7 @@ def panel(emulator, restore_play):
         os.close(fb)
         return
     metadata = pickles_state() if emulator == "Game" or emulator == "Pickles" else {}
-    options = [("Resume", "")]
+    options = [] if emulator in ("muOS menu", "Wi-Fi settings") else [("Resume", "")]
     if metadata.get("saves") and (not metadata.get("menu") or restore_play):
         options.append(("Quick save", "quicksave"))
         if metadata.get("quicksave"):
@@ -214,6 +241,12 @@ def panel(emulator, restore_play):
         if metadata.get("menu"):
             options.append(("Save slots & autosave settings", "native"))
         options.append(("Return Home", "quit"))
+    elif session == "drastic":
+        options.append(("Quit game", "drastic-quit"))
+    elif session == "ppsspp":
+        options.append(("Emulator menu", "psp-menu"))
+    elif session == "app" and options:
+        options.append(("Quit app", "exit"))
     tab = selection = game_selection = 0
     running = dirty = True
     job = network_job = None
@@ -241,7 +274,7 @@ def panel(emulator, restore_play):
                         key = mapped
                 elif kind == 3 and code in HAT and value:
                     key = HAT[code][value > 0]
-                if key in ("prev_tab", "next_tab"):
+                if options and key in ("prev_tab", "next_tab"):
                     tab = (tab + (1 if key == "next_tab" else -1)) % 2
                 elif key in ("up", "down") and tab == 1:
                     game_selection = (game_selection + (-1 if key == "up" else 1)) % len(options)
@@ -274,8 +307,8 @@ def panel(emulator, restore_play):
                     edge = min(y, 479 - y, 12)
                     inset = 12 - int((144 - (12 - edge) ** 2) ** .5)
                     start = y * stride
-                    left = start + inset * 4
-                    right = start + (376 - inset) * 4
+                    left = start + inset * pixel_bytes
+                    right = start + (376 - inset) * pixel_bytes
                     composed[left:right] = rendered[left:right]
                 os.pwrite(fb, composed, position)
                 dirty = False
@@ -286,6 +319,25 @@ def panel(emulator, restore_play):
             os.close(fb)
         os.close(controller.fd)
         screen.close()
+
+
+def inspect_session(group, emulator):
+    if emulator not in ("Game", "Nintendo DS", "PPSSPP", "Pickles"):
+        return "app"
+    for process in Path("/proc").glob("[0-9]*"):
+        record = gfx.read(process / "stat")
+        end = record.rfind(")")
+        if end < 0:
+            continue
+        fields = record[end + 1:].split()
+        if len(fields) < 3 or fields[2] != str(group):
+            continue
+        name = record[record.find("(") + 1:end]
+        if name == "drastic":
+            return "drastic"
+        if name == "PPSSPP":
+            return "ppsspp"
+    return "game"
 
 
 def monitor(emulator, argv):
@@ -325,16 +377,17 @@ def monitor(emulator, argv):
             }:
                 return
             # Check before freezing so an unsupported video mode cannot stall play.
-            if gfx.read(SYSTEM / "bits_per_pixel") != "32" or gfx.read(SYSTEM / "stride") != "2560":
+            if framebuffer_mode() is None:
                 return
             result = None
+            session = inspect_session(child.pid, emulator)
             try:
                 group_signal(signal.SIGSTOP)
                 environment = os.environ.copy()
                 environment.pop("LD_LIBRARY_PATH", None)
                 environment.pop("LD_PRELOAD", None)
                 with open("/tmp/sourapple-game-panel.log", "a") as log:
-                    result = subprocess.run([sys.executable, __file__, "--panel", emulator, str(int(was_playing))],
+                    result = subprocess.run([sys.executable, __file__, "--panel", emulator, str(int(was_playing)), session],
                                    env=environment, stderr=log, check=False)
             except OSError as error:
                 print(f"Game overlay unavailable: {error}", file=sys.stderr)
@@ -347,7 +400,13 @@ def monitor(emulator, argv):
                 if was_playing and action not in ("quit", "native") and pickles_state().get("menu"):
                     if not close_pickles_menu():
                         return
-                if action in ("quicksave", "quickload", "quit"):
+                if action == "drastic-quit":
+                    send_buttons("menu", "start")
+                elif action == "psp-menu":
+                    send_buttons("menu")
+                elif action == "exit":
+                    child.terminate()
+                elif action in ("quicksave", "quickload", "quit"):
                     pickles_command(action)
             except OSError as error:
                 print(f"Pickles action unavailable: {error}", file=sys.stderr)
@@ -380,12 +439,12 @@ def monitor(emulator, argv):
     return child.returncode
 
 
-PANEL_COMMANDS = {20: "quicksave", 21: "quickload", 22: "quit", 23: "native"}
+PANEL_COMMANDS = {20: "quicksave", 21: "quickload", 22: "quit", 23: "native", 24: "exit", 25: "drastic-quit", 26: "psp-menu"}
 
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, lambda _sig, _frame: signal.raise_signal(signal.SIGINT))
     if sys.argv[1] == "--panel":
-        action = panel(sys.argv[2], len(sys.argv) > 3 and sys.argv[3] == "1")
+        action = panel(sys.argv[2], sys.argv[3] == "1", sys.argv[4])
         sys.exit(next((code for code, command in PANEL_COMMANDS.items() if command == action), 0))
     else:
         sys.exit(monitor(sys.argv[1], sys.argv[2:]))

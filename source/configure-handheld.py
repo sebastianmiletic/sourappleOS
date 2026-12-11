@@ -53,8 +53,16 @@ if layout.exists() and settings.exists():
     layouts = json.loads(re.sub(r",\s*([}\]])", r"\1", layout.read_text()))["layout"]
     single = next(row for row in layouts if row["screen0_w"] == 0 and
                   (row["screen1_w"], row["screen1_h"]) == (640, 480))
-    fields = json.loads(settings.read_text())
-    if fields.get("mode") != single["index"]:
+    try:
+        fields = json.loads(settings.read_text())
+        restore_settings = False
+    except json.JSONDecodeError:
+        saved_settings = Path("/mnt/mmc/MUOS/development/drastic-before-sourapple-single-screen.json")
+        if not saved_settings.is_file():
+            raise
+        fields = json.loads(saved_settings.read_text())
+        restore_settings = True
+    if restore_settings or fields.get("mode") != single["index"]:
         fields["mode"] = single["index"]
         update(settings, json.dumps(fields, indent=2) + "\n")
 

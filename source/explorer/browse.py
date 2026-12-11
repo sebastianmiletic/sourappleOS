@@ -355,6 +355,7 @@ class Browser:
         if key == "home":
             if self.home_deadline is not None:
                 self.status = not self.status
+                self.transition_started = 0
                 self.next_refresh = 0
                 self.home_deadline = None
             else:
@@ -508,8 +509,12 @@ class HomeInput:
 def main():
     screen = gfx.Display()
     mode = sys.argv[1] if len(sys.argv) > 1 else "explore"
-    customization = mode in ("customize", "sharky")
-    app = Sharky(screen) if mode == "sharky" else Customize(screen) if customization else Browser(screen, mode)
+    customization = mode in ("customize", "sharky", "detnsw")
+    if mode == "detnsw":
+        from detnsw_settings import DetnswSettings
+        app = DetnswSettings(screen)
+    else:
+        app = Sharky(screen) if mode == "sharky" else Customize(screen) if customization else Browser(screen, mode)
     controls = {0: "select", 1: "back", 2: "edit", 3: "erase", 4: "native", 5: "home", 6: "start",
                 11: "up", 12: "down", 13: "left", 14: "right"}
     keys = {1073741906:"up", 1073741905:"down", 1073741904:"left", 1073741903:"right",

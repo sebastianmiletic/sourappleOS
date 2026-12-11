@@ -164,8 +164,7 @@ static lv_obj_t *quick_value[13];
 static lv_obj_t *quick_action_cards[5];
 static lv_obj_t *quick_sliders[2];
 static lv_obj_t *quick_gauges[8];
-static lv_obj_t *quick_pages[2], *quick_tabs[2], *quick_clock, *quick_battery, *quick_track;
-static int quick_tab;
+static lv_obj_t *quick_page, *quick_clock, *quick_battery, *quick_track;
 static char quick_text[13][96];
 static uint32_t quick_color[13];
 static int quick_selection;
@@ -176,7 +175,6 @@ static lv_timer_t *home_tap_timer;
 static int home_event_fd = -1;
 static int home_button_down;
 static int home_button_combo;
-static unsigned status_frames;
 static unsigned long long cpu_prev_total;
 static unsigned long long cpu_prev_idle;
 
@@ -237,10 +235,6 @@ static void status_memory(char *value, const size_t capacity) {
     if (total > 0 && available > 0) snprintf(value, capacity, "%ld / %ld MB", (total - available) / 1024, total / 1024);
 }
 
-static void status_draw(lv_event_t *event __attribute__((unused))) {
-    ++status_frames;
-}
-
 static void quick_value_set(int index, const char *text, uint32_t color) {
     if (!quick_value[index]) return;
     if (strcmp(quick_text[index], text)) {
@@ -263,7 +257,7 @@ static uint32_t quick_load_color(long n) {
     return n >= 85 ? 0xff888e : n >= 65 ? 0xffcf80 : 0x79e1ba;
 }
 
-static void status_refresh(lv_timer_t *timer) {
+static void status_refresh(lv_timer_t *timer __attribute__((unused))) {
     if (quick_network_task > 0 && waitpid(quick_network_task, NULL, WNOHANG) != 0) quick_network_task = 0;
     if (!quick_network_task && quick_network_counter++ % 4 == 0) {
         char script[MAX_BUFFER_SIZE];
@@ -306,14 +300,13 @@ static void status_refresh(lv_timer_t *timer) {
     long used, total;
     const long memory = sscanf(ram, "%ld / %ld MB", &used, &total) == 2 && total > 0 ? used * 100 / total : -1;
     quick_numeric(5, memory, "%", quick_load_color(memory));
-    quick_numeric(6, timer ? (long) status_frames : -1, " FPS", silver);
     quick_value_set(8, low_power ? "On" : "Off", low_power ? 0xa5d4c1 : 0x959bad);
     quick_numeric(9, volume, "%", silver);
     quick_numeric(10, brightness, "%", silver);
     quick_value_set(12, online ? "Choose network" : "Offline", silver);
     const long fractions[] = {0, 0, battery, cpu,
                              gpu_load >= 0 && gpu_load <= 100 ? gpu_load : gpu_temp,
-                             memory, timer ? status_frames * 100L / 60L : -1};
+                             memory};
     for (size_t i = 0; i < A_SIZE(fractions); ++i)
         if (quick_gauges[i]) lv_bar_set_value(quick_gauges[i], fractions[i] < 0 ? 0 : (int) fractions[i], LV_ANIM_OFF);
     lv_bar_set_value(quick_sliders[0], volume < 0 ? 0 : (int) volume, LV_ANIM_OFF);
@@ -323,7 +316,6 @@ static void status_refresh(lv_timer_t *timer) {
     snprintf(state, sizeof(state), battery >= 0 ? "%ld%%" : "—", battery);
     if (strcmp(state, lv_label_get_text(quick_battery))) lv_label_set_text(quick_battery, state);
     if (strcmp(music, lv_label_get_text(quick_track))) lv_label_set_text(quick_track, music);
-    status_frames = 0;
 }
 
 static void status_close(void) {
@@ -334,46 +326,27 @@ static void status_close(void) {
     status_panel = NULL;
 }
 
-static void status_slide(void *panel, const int32_t offset) {
-    lv_obj_set_x(panel, offset);
-}
-
 static void quick_select(int delta) {
-    if (quick_tab != 0) return;
-    quick_selection = (quick_selection + delta + 4) % 4;
-    for (int i = 0; i < 4; ++i) {
+    quick_selection = (quick_selection + delta + 5) % 5;
+    for (int i = 0; i < 5; ++i) {
         const int active = i == quick_selection;
         lv_obj_set_style_bg_opa(quick_action_cards[i], active ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_opa(quick_action_cards[i], active ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
     }
 }
 
-static void quick_switch(void) {
-    if (!status_panel) return;
-    quick_tab = !quick_tab;
-    for (int i = 0; i < 2; ++i) {
-        if (i == quick_tab) lv_obj_clear_flag(quick_pages[i], LV_OBJ_FLAG_HIDDEN);
-        else lv_obj_add_flag(quick_pages[i], LV_OBJ_FLAG_HIDDEN);
-        lv_obj_set_style_bg_opa(quick_tabs[i], i == quick_tab ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-        lv_obj_set_style_border_opa(quick_tabs[i], i == quick_tab ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-    }
-    quick_select(0);
-}
-
 static void quick_apply(int delta) {
     const char *action = NULL;
-    if (quick_tab == 1) {
-        if (delta == 0) {
-            status_close();
-            load_mux("net_profile");
-            mux_input_stop();
-        }
-        return;
-    }
     if (quick_selection == 0) action = delta < 0 ? "volume-down" : delta > 0 ? "volume-up" : "mute";
     else if (quick_selection == 1 && delta) action = delta < 0 ? "brightness-down" : "brightness-up";
     else if (quick_selection == 2 && delta == 0) action = "power";
     else if (quick_selection == 3) action = delta < 0 ? "previous" : delta > 0 ? "next" : "music";
+    else if (quick_selection == 4 && delta == 0) {
+        status_close();
+        load_mux("net_profile");
+        mux_input_stop();
+        return;
+    }
     if (!action || quick_task > 0) return;
     char path[MAX_BUFFER_SIZE];
     snprintf(path, sizeof(path), "%s/explorer/wave-controls.sh", theme_base);
@@ -442,7 +415,7 @@ static void quick_focus_style(lv_obj_t *obj) {
 
 static void status_open(void) {
     static const char *const icons[] = {"wifi", "bluetooth", "battery", "cpu", "gpu", "ram", "fps"};
-    static const int rows[] = {65, 94, 126, 155, 184, 213, 242};
+    static const int rows[] = {66, 95, 0, 131, 159, 187};
     static const char *const settings[] = {"Volume", "Brightness", "Low power"};
     static const char *const icons_settings[] = {"volume", "brightness", "power"};
     static const int setting_values[] = {9, 10, 8};
@@ -456,67 +429,55 @@ static void status_open(void) {
     lv_obj_set_style_border_color(status_panel, lv_color_hex(0x333747), 0);
     lv_obj_set_style_border_width(status_panel, 1, 0);
     lv_obj_set_style_radius(status_panel, 12, 0);
-    lv_obj_add_event_cb(status_panel, status_draw, LV_EVENT_DRAW_MAIN_END, NULL);
-    for (int i = 0; i < 2; ++i) {
-        quick_pages[i] = quick_box(status_panel, 0, 0, QUICK_WIDTH - 2, 478);
-        quick_tabs[i] = quick_box(status_panel, 19 + i * 59, 12, 51, 34);
-        quick_focus_style(quick_tabs[i]);
-        quick_icon(quick_tabs[i], 14, 5, i ? "settings" : "home", 192);
-    }
+    quick_page = quick_box(status_panel, 0, 0, QUICK_WIDTH - 2, 478);
+    quick_icon(status_panel, 30, 16, "settings", 192);
     quick_clock = quick_label(status_panel, 184, 18, "");
     quick_icon(status_panel, 281, 15, "battery", 192);
     quick_battery = quick_label(status_panel, 310, 18, "");
     quick_rule(status_panel, 54);
     quick_rule(status_panel, 433);
-    quick_label(status_panel, 20, 447, "L/R Tabs    A Select    B Back");
-    for (int i = 0; i < 7; ++i) {
-        quick_icon(quick_pages[0], 22, rows[i], icons[i], 192);
-        if (i >= 3 && i <= 5) quick_label(quick_pages[0], 55, rows[i] + 3, i == 3 ? "CPU" : i == 4 ? "GPU" : "RAM");
-        quick_value[i] = quick_label(quick_pages[0], i >= 3 && i <= 5 ? 107 : 55, rows[i] + 3, i == 1 ? "" : "—");
-        if (i > 1) quick_gauges[i] = quick_bar(quick_pages[0], 181, rows[i] + 11, 170);
+    quick_action_cards[4] = quick_box(quick_page, 18, 61, 340, 29);
+    quick_focus_style(quick_action_cards[4]);
+    quick_label(status_panel, 20, 447, "D-pad Adjust    A Select    B Back");
+    for (int i = 0; i < 6; ++i) {
+        if (i == 2) continue;
+        quick_icon(quick_page, 22, rows[i], icons[i], 192);
+        if (i >= 3 && i <= 5) quick_label(quick_page, 55, rows[i] + 3, i == 3 ? "CPU" : i == 4 ? "GPU" : "RAM");
+        quick_value[i] = quick_label(quick_page, i >= 3 && i <= 5 ? 107 : 55, rows[i] + 3, i == 1 ? "" : "—");
+        if (i > 1) quick_gauges[i] = quick_bar(quick_page, 181, rows[i] + 11, 170);
         else {
             lv_obj_set_width(quick_value[i], 290);
             lv_label_set_long_mode(quick_value[i], LV_LABEL_LONG_DOT);
         }
     }
-    quick_rule(quick_pages[0], 269);
+    quick_rule(quick_page, 221);
     for (int i = 0; i < 3; ++i) {
-        lv_obj_t *row = quick_action_cards[i] = quick_box(quick_pages[0], 15, 272 + i * 28, 342, 27);
+        lv_obj_t *row = quick_action_cards[i] = quick_box(quick_page, 18, 229 + i * 32, 340, 29);
         quick_focus_style(row);
         quick_icon(row, 7, 3, icons_settings[i], 168);
         quick_label(row, 39, 4, settings[i]);
         quick_value[setting_values[i]] = quick_label(row, 286, 4, "—");
         if (i < 2) quick_sliders[i] = quick_bar(row, 162, 10, 105);
     }
-    lv_obj_t *music_row = quick_action_cards[3] = quick_box(quick_pages[0], 15, 360, 342, 67);
+    quick_rule(quick_page, 331);
+    lv_obj_t *music_row = quick_action_cards[3] = quick_box(quick_page, 18, 340, 340, 82);
     quick_focus_style(music_row);
-    quick_icon(music_row, 8, 9, "music", 256);
+    quick_icon(music_row, 12, 12, "music", 256);
     quick_track = quick_label(music_row, 52, 7, "No tracks");
     lv_obj_set_width(quick_track, 155);
     lv_label_set_long_mode(quick_track, LV_LABEL_LONG_DOT);
     quick_icon(music_row, 211, 6, "previous", 170);
     quick_icon(music_row, 251, 6, "play", 170);
     quick_icon(music_row, 291, 6, "next", 170);
-    quick_bar(music_row, 53, 44, 268);
-    quick_label(quick_pages[1], 52, 78, "Choose Wi-Fi network");
-    quick_icon(quick_pages[1], 20, 75, "wifi", 192);
+    quick_bar(music_row, 65, 52, 260);
+    quick_label(music_row, 65, 62, "0:00");
     quick_selection = 0;
-    quick_tab = 1;
-    quick_switch();
+    quick_select(0);
     cpu_prev_total = 0;
     quick_network_counter = 0;
     status_refresh(NULL);
     status_timer = lv_timer_create(status_refresh, 1000, NULL);
-    if (!config.visual.reduce_motion) {
-        lv_anim_t slide;
-        lv_anim_init(&slide);
-        lv_anim_set_var(&slide, status_panel);
-        lv_anim_set_values(&slide, -QUICK_WIDTH, 0);
-        lv_anim_set_time(&slide, 165);
-        lv_anim_set_exec_cb(&slide, status_slide);
-        lv_anim_set_path_cb(&slide, lv_anim_path_ease_out);
-        lv_anim_start(&slide);
-    }
+
 }
 
 static void handle_a(void) {
@@ -1371,6 +1332,20 @@ static void init_elements(void) {
     overlay_display();
 }
 
+int muxnetprofile_main(void) {
+    char ssid[64] = "";
+    if (!strcmp(config.theme.active, "sourapple") && !kiosk.enable && !file_exist(RUN_PATH "safe_mode") &&
+        status_read(CONF_CONFIG_PATH "network/ssid", ssid, sizeof(ssid)) &&
+        !strcasecmp(ssid, "detnsw") &&
+        file_exist("/mnt/mmc/MUOS/theme/sourapple/explorer/detnsw_settings.py")) {
+        load_mux("sourapple-detnsw");
+        safe_quit(0);
+        return 0;
+    }
+    int (*original)(void) = (int (*)(void)) dlsym(RTLD_NEXT, "muxnetprofile_main");
+    return original();
+}
+
 int muxlaunch_main(void) {
     if (strcmp(config.theme.active, "sourapple") != 0 || kiosk.enable || config.boot.factory_reset
         || strcmp(passcode.code.launch, "000000") != 0 || file_exist(RUN_PATH "safe_mode")) {
@@ -1447,8 +1422,6 @@ int muxlaunch_main(void) {
             {
                 [mux_input_x] = handle_x_press,
                 [mux_input_a] = handle_a,
-                [mux_input_l1] = quick_switch,
-                [mux_input_r1] = quick_switch,
                 [mux_input_b] = handle_b,
                 [mux_input_y] = handle_help,
                 [mux_input_dpad_up] = handle_up,

@@ -10,19 +10,18 @@ from pathlib import Path
 SUPPLICANT = "/run/wpa_supplicant/wlan0"
 
 
-def main():
-    identity = input("School username or email: ").strip()
+def connect(identity, password, certificate, domain):
+    identity = identity.strip()
+    certificate = Path(certificate).expanduser().resolve()
+    domain = domain.strip().lower()
     if not identity or any(ord(char) < 32 for char in identity):
-        raise SystemExit("Enter a valid username.")
-    certificate = Path(input("School RADIUS CA certificate path: ").strip()).expanduser().resolve()
-    if not certificate.is_file():
-        raise SystemExit("Certificate file not found.")
-    domain = input("School RADIUS server name: ").strip().lower()
-    if not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", domain):
-        raise SystemExit("Enter the server name provided by the school.")
-    password = getpass.getpass("School password: ")
+        raise ValueError("Enter your school username.")
     if not password or any(ord(char) < 32 for char in password):
-        raise SystemExit("Enter a valid password.")
+        raise ValueError("Enter your school password.")
+    if not certificate.is_file():
+        raise ValueError("The RADIUS CA certificate is missing.")
+    if not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", domain):
+        raise ValueError("Enter the school’s RADIUS server name.")
 
     with tempfile.TemporaryDirectory(prefix="sourapple-wifi-", dir="/run") as temporary:
         with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as channel:
@@ -74,11 +73,16 @@ def main():
                 if item not in old and "[DISABLED]" not in info[-1]:
                     command(f"ENABLE_NETWORK {item}")
             command("SAVE_CONFIG")
-            print("Connected to detnsw.")
+
 
 
 if __name__ == "__main__":
     try:
-        main()
-    except (OSError, RuntimeError) as error:
+        identity = input("School username or email: ")
+        password = getpass.getpass("School password: ")
+        certificate = input("School RADIUS CA certificate path: ")
+        domain = input("School RADIUS server name: ")
+        connect(identity, password, certificate, domain)
+        print("Connected to detnsw.")
+    except (OSError, RuntimeError, ValueError) as error:
         raise SystemExit(str(error)) from None
