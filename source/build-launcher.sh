@@ -14,5 +14,9 @@ python3 "$project/build-saver.py" "$frontend/common/saver/dvd.c" "$work/dvd.c"
 "$zig" cc -target aarch64-linux-gnu.2.36 -mcpu=cortex_a53 -D_GNU_SOURCE -DTEST_IMAGE=0 \
     -DLV_CONF_INCLUDE_SIMPLE -I"$frontend" -I"$frontend/common" -I"$frontend/module" -I"$frontend/vendor" -I"$frontend/vendor/lvgl" \
     -I"$project/include" -I"$sdl" -I"$sdl/SDL2" -fPIC -O2 -c "$project/muxlaunch.c" -o "$work/muxlaunch.o"
+python3 "$project/build-network-profile.py" "$frontend/module/muxnetprofile.c" "$work/muxnetprofile.c"
+"$zig" cc -target aarch64-linux-gnu.2.36 -mcpu=cortex_a53 -D_GNU_SOURCE -DTEST_IMAGE=0 \
+    -DLV_CONF_INCLUDE_SIMPLE -I"$frontend" -I"$frontend/common" -I"$frontend/module" -I"$frontend/vendor" -I"$frontend/vendor/lvgl" \
+    -I"$project/include" -I"$sdl" -I"$sdl/SDL2" -fPIC -O2 -c "$work/muxnetprofile.c" -o "$work/muxnetprofile.o"
 "$zig" cc -target aarch64-linux-gnu.2.36 -shared -Wl,-soname,libmugar-launch.so \
-    "$work/muxlaunch.o" "$work/dvd.o" -o "$project/libmugar-launch.so"
+    "$work/muxlaunch.o" "$work/dvd.o" "$work/muxnetprofile.o" -o "$project/libmugar-launch.so"

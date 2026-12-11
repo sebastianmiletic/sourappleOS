@@ -1332,15 +1332,11 @@ static void init_elements(void) {
     overlay_display();
 }
 
+int sourapple_netprofile_main(void);
+
 int muxnetprofile_main(void) {
-    char ssid[64] = "";
-    if (!strcmp(config.theme.active, "sourapple") && !kiosk.enable && !file_exist(RUN_PATH "safe_mode") &&
-        status_read(CONF_CONFIG_PATH "network/ssid", ssid, sizeof(ssid)) &&
-        !strcasecmp(ssid, "detnsw") &&
-        file_exist("/mnt/mmc/MUOS/theme/sourapple/explorer/detnsw_settings.py")) {
-        load_mux("sourapple-detnsw");
-        safe_quit(0);
-        return 0;
+    if (!strcmp(config.theme.active, "sourapple") && !kiosk.enable && !file_exist(RUN_PATH "safe_mode")) {
+        return sourapple_netprofile_main();
     }
     int (*original)(void) = (int (*)(void)) dlsym(RTLD_NEXT, "muxnetprofile_main");
     return original();

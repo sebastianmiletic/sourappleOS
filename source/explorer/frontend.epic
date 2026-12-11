@@ -235,12 +235,6 @@ while :; do
 			fi
 			;;
 
-		sourapple-detnsw)
-			[ ! -f "$SAFE_QUIT" ] || unlink "$SAFE_QUIT"
-			SAFE_WRITE "net_profile" "$ACT_GO"
-			RUN_SOUR_PANEL "Wi-Fi settings" /mnt/mmc/MUOS/theme/sourapple/explorer/run.sh detnsw
-			;;
-
 		explore)
 			WAVE_EXEC_MUX "explore" "muxfrontend"
 			;;

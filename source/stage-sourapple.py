@@ -22,9 +22,10 @@ files = {
     "mnt/mmc/MUOS/logo/sourappleOS.png": project / "sourappleOS.png",
     "mnt/mmc/MUOS/development/sourapple-configure.py": source / "configure-handheld.py",
 }
-for name in ("browse.py", "customize.py", "display.py", "sharky.py", "game-panel.py", "library.py", "quick-status.sh", "detnsw.py", "detnsw_settings.py",
+for name in ("browse.py", "customize.py", "display.py", "sharky.py", "game-panel.py", "library.py", "quick-status.sh", "detnsw.py",
              "BRUCE-UI-LICENSE", "BRUCE-UI-ATTRIBUTION.md"):
     files[f"mnt/mmc/MUOS/theme/sourapple/explorer/{name}"] = source / "explorer" / name
+files["mnt/mmc/MUOS/theme/sourapple/explorer/detnsw-ca.pem"] = project / "assets/detnsw-ca.pem"
 for name in ("wave_menu.lua", "mods.py", "install-menu.py"):
     files[f"mnt/mmc/MUOS/theme/sourapple/explorer/balatro/{name}"] = source / "explorer/balatro" / name
 for target, original in files.items():

@@ -31,7 +31,8 @@ RELEASE_TAG = re.compile(
 )
 RELEASE_REV = re.compile(
     r"^(?:v[0-9.]+|Rev [A-Z0-9]+|NDSi Enhanced|DSi Enhanced|Beta(?: [0-9]+)?|"
-    r"Proto(?:type)?|Demo|Virtual Console|Switch Online|Aftermarket|Unl|Eternity|[!])$", re.IGNORECASE,
+    r"Proto(?:type)?|Demo|Virtual Console|Switch Online|Aftermarket|Unl|Eternity|[!]|"
+    r"(?:GB Compatible|(?:SGB|GBC) Enhanced|GBC)(?:,\s*(?:GB Compatible|(?:SGB|GBC) Enhanced|GBC))*)$", re.IGNORECASE,
 )
 
 
@@ -73,6 +74,36 @@ def games(folder):
                 continue
             if extension in GAME_EXT or name.casefold().endswith(".p8.png"):
                 yield path
+
+FRANCHISES = (
+    ("Pokémon", r"poke?mon"),
+    ("Star Wars", r"starwars|battlefront"),
+    ("Mario", r"(^|super|paper|new|dr|baby)mario|luigismansion|yoshisisland"),
+    ("Sonic", r"sonicthehedgehog|^sonic"),
+    ("The Legend of Zelda", r"zelda"),
+    ("Final Fantasy", r"finalfantasy"),
+    ("Need for Speed", r"needforspeed"),
+    ("Ridge Racer", r"ridgeracer"),
+    ("Street Fighter", r"streetfighter"),
+    ("Grand Theft Auto", r"grandtheftauto|^gta"),
+    ("Castlevania", r"castlevania"),
+    ("Mega Man", r"megaman|rockman"),
+    ("Metroid", r"metroid"),
+    ("Kirby", r"kirby"),
+)
+
+
+def franchises(platforms):
+    grouped = {label: [] for label, _ in FRANCHISES}
+    grouped["Other games"] = []
+    for _, _, _, _, paths in platforms:
+        for path in paths:
+            name = clean(display_title(path))
+            match = next((label for label, pattern in FRANCHISES if re.search(pattern, name)), "Other games")
+            grouped[match].append(path)
+    return [(label, label, "arcade", None, sorted(paths, key=lambda path: display_title(path).casefold()))
+            for label, paths in grouped.items() if paths]
+
 
 def catalogue_map():
     manifest = json.loads(MANIFEST.read_text())

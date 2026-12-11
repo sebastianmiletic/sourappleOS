@@ -163,3 +163,37 @@ f1_profile = psp_system / "ULUS10449_ppsspp.ini"
 if psp_system.is_dir() and not f1_profile.exists():
     with f1_profile.open("x") as f:
         f.write("[Graphics]\nInternalResolution = 1\nFrameSkip = 1\nAutoFrameSkip = True\n")
+
+# Let the firmware own link setup, DHCP, connection status and auto-connect.
+# The enterprise credentials are in a separate root-only config fragment.
+network_script = Path("/opt/muos/script/init/async/S02network.sh")
+if network_script.is_file():
+    original = network_script.read_text()
+    if "# SourApple detnsw enterprise" not in original:
+        start = original.index("WIFI_CONFIG() {")
+        end = original.index("\n}", start)
+        section = original[start:end]
+        auth = '\tif [ -n "$PASS" ]; then\n\t\tNET_STATUS "AUTHENTICATING"\n\t\t/opt/muos/script/web/password.sh'
+        replacement = '''	# SourApple detnsw enterprise
+	SOURAPPLE_EAP=/opt/muos/config/network/detnsw.eap
+	if [ "$SSID" = detnsw ] && [ -s "$SOURAPPLE_EAP" ]; then
+		PASS=enterprise
+		(umask 077; cat "$SOURAPPLE_EAP" >"$WPA_CONFIG") || return 1
+	fi
+
+	if [ -n "$PASS" ]; then
+		NET_STATUS "AUTHENTICATING"
+		if [ "$SSID" != detnsw ] || [ ! -s "$SOURAPPLE_EAP" ]; then
+			/opt/muos/script/web/password.sh
+		fi'''
+        if section.count(auth) != 1:
+            raise RuntimeError("Could not identify the native Wi-Fi authentication path")
+        original = original[:start] + section.replace(auth, replacement) + original[end:]
+        original = original.replace('APPEND_WPA_PROFILE() {\n', '''APPEND_WPA_PROFILE() {
+	if [ "$1" = detnsw ]; then
+		[ -s /opt/muos/config/network/detnsw.eap ] || return 1
+		cat /opt/muos/config/network/detnsw.eap >>"$WPA_CONFIG"
+		return $?
+	fi
+''', 1)
+        update(network_script, original)

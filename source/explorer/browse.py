@@ -11,7 +11,7 @@ import display as gfx
 from importlib import import_module
 from customize import Customize
 from sharky import Sharky
-from library import ASSETS, MEDIA, ROOT, Favourites, applications, clean, consoles, display_title, stem, stock_art
+from library import ASSETS, MEDIA, ROOT, Favourites, applications, clean, consoles, display_title, franchises, stem, stock_art
 
 BG = (34, 34, 36)
 CARD = (47, 47, 50)
@@ -30,6 +30,10 @@ class Browser:
     def __init__(self, screen, mode):
         self.screen = screen
         self.consoles = consoles()
+        self.platform_art = {name: art for _, name, art, _, _ in self.consoles}
+        self.franchises = None
+        self.sort_franchises = False
+        self.view_positions = [0, 0]
         self.apps = None
         self.system = self.item = self.key_row = self.key_col = 0
         self.mode = mode
@@ -149,17 +153,50 @@ class Browser:
             self.art_lookup[folder] = stock_art(folder)
         return self.art_lookup[folder].get(clean(stem(path)))
 
+    @property
+    def groups(self):
+        return self.franchises if self.sort_franchises else self.consoles
+
+    def toggle_sort(self):
+        self.view_positions[self.sort_franchises] = self.system
+        self.sort_franchises = not self.sort_franchises
+        if self.sort_franchises and self.franchises is None:
+            self.franchises = franchises(self.consoles)
+        self.system = self.view_positions[self.sort_franchises]
+        self.mode, self.item = "explore", 0
+        self.transition_started = 0
+
+    def draw_franchise(self, name, paths):
+        d = self.screen
+        sample = next((art for path in paths[:8] if (art := self.artwork(path))), None)
+        if name == "Pokémon":
+            sample = ROOT.parent / "home-slide/wallpapers/wall-Games-Pokemon-Camp.png"
+        if not sample and paths:
+            platform = self.lookup[paths[0]][0]
+            sample = EPIC_STYLE / "systems" / f"{self.platform_art.get(platform, 'arcade')}.jpg"
+        if sample:
+            self.image(sample, 0, 0, 640, 480, cover=True)
+        d.box(0, 0, 640, 56, (20, 23, 32))
+        d.box(0, 354, 640, 126, (20, 23, 32))
+        d.text("Explore / Franchises", 24, 15, 20)
+        d.text(name, 24, 371, 32, max_width=563)
+        d.text(f"{len(paths)} games", 26, 418, 17, MUTED)
+        d.text("Select  Consoles    A  Open    Y  Search    B  Home", 24, 451, 15, MUTED)
+
     def draw_platform(self):
         d = self.screen
         d.text("Explore", 24, 18, 20)
-        if not self.consoles:
+        if not self.groups:
             d.text("No console folders with games", 24, 215, 26)
             return
-        _, name, img, _, games = self.consoles[self.system]
+        _, name, img, _, games = self.groups[self.system]
+        if self.sort_franchises:
+            self.draw_franchise(name, games)
+            return
         if self.image(EPIC_STYLE / "systems" / f"{img}.jpg", 0, 0, 640, 480):
             count = f"{len(games)} {'GAME' if len(games) == 1 else 'GAMES'} AVAILABLE"
             d.text(count, 2, 296, tint=EPIC_AMBER, face="count")
-            d.text("A  SELECT    ‹ ›  CHOOSE    Y  SEARCH    B  HOME", 8, 458,
+            d.text("A OPEN   SELECT FRANCHISES   Y SEARCH   B HOME", 8, 458,
                    tint=(143, 143, 143), face="body")
             return
         self.line(f"{self.system + 1} / {len(self.consoles)}", 526, 21, 90, 15, MUTED)
@@ -170,7 +207,7 @@ class Browser:
         d.text("›", 600, 201, 26, MUTED)
         self.line(name, 26, 381, 585, 32)
         d.text(f"{len(games)} titles", 27, 423, 17, MUTED)
-        d.text("‹ ›  Console     A  Open     Y  Search     B  Home", 210, 449, 15, MUTED)
+        d.text("Select  Franchises    A  Open    Y  Search    B  Home", 24, 449, 15, MUTED)
 
     def shade(self, x, y, width, height, opacity):
         renderer = self.screen.renderer
@@ -212,7 +249,7 @@ class Browser:
         title, section, path = rows[self.item]
         artwork = self.artwork(path)
         if not self.image(artwork, 177, 0, 463, 480, cover=True):
-            slot = self.consoles[self.system][2] if self.consoles else "arcade"
+            slot = self.platform_art.get(kind, "arcade")
             fallback = ROOT / "art" / f"{slot}.png"
             self.image(fallback, 177, 0, 463, 480, cover=True)
         set_blend_mode(d.renderer, 1)
@@ -286,10 +323,11 @@ class Browser:
             return self.results
         if self.mode == "favourites":
             return self.favourite_rows
-        if self.system not in self.game_rows:
-            _, name, _, _, games = self.consoles[self.system]
-            self.game_rows[self.system] = [(display_title(path), name, path) for path in games]
-        return self.game_rows[self.system]
+        key = (self.sort_franchises, self.system)
+        if key not in self.game_rows:
+            _, name, _, _, games = self.groups[self.system]
+            self.game_rows[key] = [(display_title(path), self.lookup.get(path, (name, None))[0], path) for path in games]
+        return self.game_rows[key]
 
     def draw_search(self):
         d = self.screen
@@ -373,6 +411,9 @@ class Browser:
                     self.status_task = subprocess.Popen(["/bin/sh", str(ROOT / "wave-controls.sh"), command])
                     self.next_refresh = 0
             return True
+        if key == "native" and self.mode in ("explore", "games"):
+            self.toggle_sort()
+            return True
         if key == "erase":
             if self.mode == "search":
                 self.mode, self.item = self.search_return
@@ -386,9 +427,9 @@ class Browser:
         if self.mode == "explore":
             if key == "back":
                 return False
-            if self.consoles:
+            if self.groups:
                 if key in ("left", "right"):
-                    self.system = (self.system + (1 if key == "right" else -1)) % len(self.consoles)
+                    self.system = (self.system + (1 if key == "right" else -1)) % len(self.groups)
                     self.transition_started = time.monotonic()
                 elif key == "select":
                     self.mode, self.item = "games", 0
@@ -441,7 +482,7 @@ class Browser:
                 self.keyboard = True
                 return True
         if self.mode in ("games", "favourites") and rows:
-            if key == "native":
+            if (self.mode, key) in (("games", "start"), ("favourites", "native")):
                 title, _, value = rows[self.item]
                 self.request = (title, "Native view", value)
                 return False
@@ -509,12 +550,8 @@ class HomeInput:
 def main():
     screen = gfx.Display()
     mode = sys.argv[1] if len(sys.argv) > 1 else "explore"
-    customization = mode in ("customize", "sharky", "detnsw")
-    if mode == "detnsw":
-        from detnsw_settings import DetnswSettings
-        app = DetnswSettings(screen)
-    else:
-        app = Sharky(screen) if mode == "sharky" else Customize(screen) if customization else Browser(screen, mode)
+    customization = mode in ("customize", "sharky")
+    app = Sharky(screen) if mode == "sharky" else Customize(screen) if customization else Browser(screen, mode)
     controls = {0: "select", 1: "back", 2: "edit", 3: "erase", 4: "native", 5: "home", 6: "start",
                 11: "up", 12: "down", 13: "left", 14: "right"}
     keys = {1073741906:"up", 1073741905:"down", 1073741904:"left", 1073741903:"right",

@@ -2,7 +2,7 @@
 import argparse
 import math
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 parser = argparse.ArgumentParser()
 parser.add_argument("output", type=Path)
@@ -160,29 +160,50 @@ for title, colors in {
         draw.line(wave, fill=(*rgb, 26 + band * 3), width=1)
     ribbon.save(live / f"{title}.png", optimize=True)
 
+for wallpaper in sorted((project / "assets/wallpapers").glob("*.jpg")):
+    with Image.open(wallpaper) as image:
+        image.convert("RGB").save(walls / f"wall-{wallpaper.stem}.png", optimize=True)
+
 tiles = theme / "home-slide"
-for name, photo in (("balatro", "balatro.jpeg"), ("fishy", "sharkypro.jpg"), ("opencloud", None)):
+tile_art = (
+    ("balatro", "balatro.jpeg", "Balatro", "Poker roguelike"),
+    ("fishy", "sharkypro.jpg", "Sharky Pro", "Device interface"),
+    ("opencloud", None, "OpenCloud", "Watch and browse"),
+)
+for name, photo, title, subtitle in tile_art:
     for suffix, (width, height) in {
         "": (268, 352), "-bright": (166, 217), "-compact": (230, 302), "-side": (166, 217)
     }.items():
+        footer = round(height * .25)
+        art_height = height - footer
         if photo:
             with Image.open(project / "assets" / photo) as source:
-                frame = ImageOps.pad(ImageOps.exif_transpose(source).convert("RGB"), (width, height),
+                frame = ImageOps.pad(ImageOps.exif_transpose(source).convert("RGB"), (width, art_height),
                                      Image.Resampling.LANCZOS, color="#181922")
         else:
-            frame = ImageOps.colorize(Image.linear_gradient("L"), "#161821", "#2b2e39").resize((width, height))
+            frame = ImageOps.colorize(Image.linear_gradient("L"), "#161821", "#2b2e39").resize((width, art_height))
             draw = ImageDraw.Draw(frame)
             cloud = "#f3f3f8"
-            x, y = width // 2, height // 2
+            x, y = width // 2, art_height // 2
             scale = width / 268
+
             def oval(offsets):
                 draw.ellipse(tuple(round((x if i % 2 == 0 else y) + value * scale)
                                    for i, value in enumerate(offsets)), fill=cloud)
+
             oval((-60, -16, -6, 37))
             oval((-37, -48, 43, 33))
             oval((15, -19, 66, 37))
             draw.rectangle((x - round(34 * scale), y, x + round(40 * scale), y + round(37 * scale)), fill=cloud)
+        tile = Image.new("RGB", (width, height), "#f5f5f7")
+        tile.paste(frame, (0, 0))
+        draw = ImageDraw.Draw(tile)
+        scale = width / 268
+        draw.text((round(15 * scale), art_height + round(11 * scale)), title.upper(), fill="#191a20",
+                  font=ImageFont.load_default(round(26 * scale)), stroke_width=1 if width > 200 else 0)
+        draw.text((round(15 * scale), art_height + round(42 * scale)), subtitle, fill="#50515a",
+                  font=ImageFont.load_default(round(15 * scale)))
         alpha = Image.new("L", (width, height))
         ImageDraw.Draw(alpha).rounded_rectangle((0, 0, width - 1, height - 1), 12, fill=255)
-        frame.putalpha(alpha)
-        frame.save(tiles / f"{name}{suffix}.png", optimize=True)
+        tile.putalpha(alpha)
+        tile.save(tiles / f"{name}{suffix}.png", optimize=True)

@@ -1,88 +1,61 @@
-"""Join detnsw from the handheld terminal using the school's trust settings."""
-import getpass
-import json
-import re
-import socket
-import tempfile
-import time
+"""Provision the school profile from the native Wi-Fi settings process."""
 from pathlib import Path
+import os
+import subprocess
+import sys
+import tempfile
 
-SUPPLICANT = "/run/wpa_supplicant/wlan0"
+CONFIG = Path("/opt/muos/config/network/detnsw.eap")
+CERT = Path("/mnt/mmc/MUOS/theme/sourapple/explorer/detnsw-ca.pem")
+PROFILE = Path("/mnt/mmc/MUOS/network/detnsw.ini")
+SERVICE = "/opt/muos/script/init/async/S02network.sh"
 
 
-def connect(identity, password, certificate, domain):
-    identity = identity.strip()
-    certificate = Path(certificate).expanduser().resolve()
-    domain = domain.strip().lower()
-    if not identity or any(ord(char) < 32 for char in identity):
-        raise ValueError("Enter your school username.")
-    if not password or any(ord(char) < 32 for char in password):
-        raise ValueError("Enter your school password.")
-    if not certificate.is_file():
-        raise ValueError("The RADIUS CA certificate is missing.")
-    if not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", domain):
-        raise ValueError("Enter the school’s RADIUS server name.")
+def atomic_write(path, contents):
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as file:
+        file.write(contents)
+        candidate = Path(file.name)
+    candidate.replace(path)
 
-    with tempfile.TemporaryDirectory(prefix="sourapple-wifi-", dir="/run") as temporary:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as channel:
-            channel.bind(str(Path(temporary) / "ctrl"))
-            channel.settimeout(2)
-            channel.connect(SUPPLICANT)
 
-            def command(value):
-                channel.send(value.encode())
-                answer = channel.recv(8192).decode(errors="replace").strip()
-                if answer.startswith("FAIL") or answer == "UNKNOWN COMMAND":
-                    raise RuntimeError("The Wi-Fi service rejected a connection setting.")
-                return answer
-
-            networks = command("LIST_NETWORKS").splitlines()[1:]
-            previous = next((line.split("\t", 1)[0] for line in networks if "[CURRENT]" in line), None)
-            old = [fields[0] for line in networks if len(fields := line.split("\t")) > 1 and fields[1] == "detnsw"]
-            network = command("ADD_NETWORK")
-            if not network.isdecimal():
-                raise RuntimeError("Could not create a network profile.")
-            try:
-                fields = {
-                    "ssid": '"detnsw"', "key_mgmt": "WPA-EAP", "eap": "PEAP",
-                    "phase2": '"auth=MSCHAPV2"', "identity": json.dumps(identity, ensure_ascii=False),
-                    "password": json.dumps(password, ensure_ascii=False),
-                    "ca_cert": json.dumps(str(certificate), ensure_ascii=False),
-                    "domain_match": json.dumps(domain),
-                }
-                for key, value in fields.items():
-                    command(f"SET_NETWORK {network} {key} {value}")
-                command(f"SELECT_NETWORK {network}")
-                for _ in range(25):
-                    status = command("STATUS").splitlines()
-                    if "ssid=detnsw" in status and "wpa_state=COMPLETED" in status:
-                        break
-                    time.sleep(1)
-                else:
-                    raise RuntimeError("Could not authenticate to detnsw.")
-            except (OSError, RuntimeError, KeyboardInterrupt):
-                command(f"REMOVE_NETWORK {network}")
-                if previous is not None:
-                    command(f"SELECT_NETWORK {previous}")
-                raise
-            for item in old:
-                command(f"REMOVE_NETWORK {item}")
-            # Restore availability of the other saved networks after SELECT_NETWORK.
-            for line in networks:
-                item, *info = line.split("\t")
-                if item not in old and "[DISABLED]" not in info[-1]:
-                    command(f"ENABLE_NETWORK {item}")
-            command("SAVE_CONFIG")
-
+def main():
+    username = sys.stdin.readline(1025).rstrip("\n")
+    password = sys.stdin.readline(1025).rstrip("\n")
+    if not username.strip() or not password or not CERT.is_file():
+        return 1
+    # wpa_supplicant string fields accept raw bytes in hexadecimal. The private
+    # file stays on the Linux partition and is never copied to the public profile.
+    fields = {
+        "ssid": '"detnsw"',
+        "scan_ssid": "1",
+        "key_mgmt": "WPA-EAP",
+        "eap": "PEAP",
+        "identity": username.encode().hex(),
+        "password": password.encode().hex(),
+        "phase2": '"auth=MSCHAPV2"',
+        "ca_cert": f'"{CERT}"',
+        "domain_suffix_match": '"detnsw.win"',
+        "priority": "5",
+    }
+    previous = {path: path.read_text() if path.exists() else None for path in (CONFIG, PROFILE)}
+    stanza = "network={\n" + "".join(f"\t{key}={value}\n" for key, value in fields.items()) + "}\n"
+    PROFILE.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(CONFIG, stanza)
+    try:
+        atomic_write(PROFILE, "[network]\nssid=detnsw\ntype=dhcp\nautoconnect=1\npriority=5\n")
+        result = subprocess.run([SERVICE, "connect", "detnsw"], check=False)
+        if result.returncode == 0:
+            return 0
+    except OSError:
+        pass
+    for path, original in previous.items():
+        if original is None:
+            path.unlink(missing_ok=True)
+        else:
+            atomic_write(path, original)
+    return 1
 
 
 if __name__ == "__main__":
-    try:
-        identity = input("School username or email: ")
-        password = getpass.getpass("School password: ")
-        certificate = input("School RADIUS CA certificate path: ")
-        domain = input("School RADIUS server name: ")
-        connect(identity, password, certificate, domain)
-        print("Connected to detnsw.")
-    except (OSError, RuntimeError, ValueError) as error:
-        raise SystemExit(str(error)) from None
+    os.umask(0o077)
+    sys.exit(main())
