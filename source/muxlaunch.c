@@ -852,7 +852,8 @@ static char home_wall[96];
 static int home_header[3][9];
 static unsigned home_header_count[3];
 static int home_header_custom;
-static lv_obj_t *home_wifi_widget;
+static lv_obj_t *home_wifi_widgets[3];
+static size_t home_wifi_count;
 static lv_timer_t *home_wifi_timer;
 static int home_wifi_current = -1;
 static lv_font_t *home_loaded_font;
@@ -978,7 +979,7 @@ static void home_read_layout(void) {
 }
 
 static void home_wifi_refresh(lv_timer_t *timer __attribute__((unused))) {
-    if (!home_wifi_widget) return;
+    if (!home_wifi_count) return;
     char state[32] = "";
     int bars = 0;
     if (status_read("/sys/class/net/wlan0/operstate", state, sizeof(state)) && strcmp(state, "up") == 0) {
@@ -998,7 +999,7 @@ static void home_wifi_refresh(lv_timer_t *timer __attribute__((unused))) {
     home_wifi_current = bars;
     char path[MAX_BUFFER_SIZE];
     snprintf(path, sizeof(path), "M:%s/quick-icons/wifi-%d.png", theme_base, bars);
-    lv_img_set_src(home_wifi_widget, path);
+    for (size_t i = 0; i < home_wifi_count; ++i) lv_img_set_src(home_wifi_widgets[i], path);
 }
 
 static lv_obj_t *home_header_widget(lv_obj_t *slot, const int icon) {
@@ -1007,10 +1008,12 @@ static lv_obj_t *home_header_widget(lv_obj_t *slot, const int icon) {
     lv_obj_t *widget = NULL;
     switch (icon) {
         case 1: widget = ui_lbl_datetime; break;
-        case 2:
-            home_wifi_widget = lv_img_create(slot);
-            lv_obj_set_size(home_wifi_widget, 30, 30);
-            return home_wifi_widget;
+        case 2: {
+            lv_obj_t *wifi = lv_img_create(slot);
+            lv_obj_set_size(wifi, 30, 30);
+            if (home_wifi_count < A_SIZE(home_wifi_widgets)) home_wifi_widgets[home_wifi_count++] = wifi;
+            return wifi;
+        }
         case 3: widget = ui_sta_capacity; break;
         case 4: widget = ui_sta_bluetooth; break;
         case 5: widget = ui_lbl_title; break;
@@ -1069,6 +1072,11 @@ static void home_apply_header(void) {
         "/opt/muos/share/font/internal/EB Garamond.ttf",
         "/opt/muos/share/font/internal/Comic Relief.ttf",
         "/opt/muos/share/font/internal/Atkinson Hyperlegible.ttf",
+        "/opt/muos/share/font/internal/Inter.ttf",
+        "/opt/muos/share/font/internal/Oswald.ttf",
+        "/opt/muos/share/font/internal/Josefin Sans.ttf",
+        "/opt/muos/share/font/internal/Raleway.ttf",
+        "/opt/muos/share/font/internal/Topaz.ttf",
     };
     if (home_font < A_SIZE(font_paths) && font_paths[home_font]) {
         const unsigned size = home_font_size ? home_font_size : (unsigned) get_font_size();
@@ -1122,7 +1130,7 @@ static void home_apply_header(void) {
         }
     }
     home_wifi_current = -1;
-    if (home_wifi_widget) {
+    if (home_wifi_count) {
         home_wifi_refresh(NULL);
         home_wifi_timer = lv_timer_create(home_wifi_refresh, 1000, NULL);
     }
@@ -1509,7 +1517,7 @@ int muxlaunch_main(void) {
         lv_timer_del(home_wifi_timer);
         home_wifi_timer = NULL;
     }
-    home_wifi_widget = NULL;
+    home_wifi_count = 0;
     if (home_loaded_font) {
         lv_obj_set_style_text_font(ui_lbl_datetime, home_original_font, 0);
         lv_obj_set_style_text_font(ui_lbl_battery_percent, home_original_font, 0);

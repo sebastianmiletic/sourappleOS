@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import select
 import signal
+import socket
 import subprocess
 import stat
 import sys
@@ -157,7 +158,21 @@ def pickles_command(command):
         os.close(fd)
 
 
-def panel(emulator):
+def close_pickles_menu():
+    # Pickles may see the first Home tap. Back dismisses its pause screen after
+    # the overlay releases the controller, leaving the game at its prior frame.
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as controller:
+        controller.sendto(b"b 1", "/run/muinput/remote.sock")
+        time.sleep(.06)
+        controller.sendto(b"b 0", "/run/muinput/remote.sock")
+    for _ in range(8):
+        if pickles_state().get("menu") == 0:
+            return True
+        time.sleep(.06)
+    return False
+
+
+def panel(emulator, restore_play):
     from browse import HomeInput
 
     # Draw off-screen. A second fbcon window would switch the emulator's display mode.
@@ -191,11 +206,13 @@ def panel(emulator):
         return
     metadata = pickles_state() if emulator == "Game" or emulator == "Pickles" else {}
     options = [("Resume", "")]
-    if metadata.get("saves") and not metadata.get("menu"):
+    if metadata.get("saves") and (not metadata.get("menu") or restore_play):
         options.append(("Quick save", "quicksave"))
         if metadata.get("quicksave"):
             options.append(("Quick load", "quickload"))
     if metadata:
+        if metadata.get("menu"):
+            options.append(("Save slots & autosave settings", "native"))
         options.append(("Return Home", "quit"))
     tab = selection = game_selection = 0
     running = dirty = True
@@ -288,13 +305,17 @@ def monitor(emulator, argv):
             pass
     keys = HomeInput()
     last_press = None
+    pickles = {}
+    was_playing = False
+    next_sample = 0
 
     class Gesture:
         def handle(self, key):
-            nonlocal last_press
+            nonlocal last_press, was_playing
             now = time.monotonic()
             if last_press is None or now - last_press > .55:
                 last_press = now
+                was_playing = pickles.get("menu") == 0
                 return
             last_press = None
             if child.poll() is not None:
@@ -313,24 +334,41 @@ def monitor(emulator, argv):
                 environment.pop("LD_LIBRARY_PATH", None)
                 environment.pop("LD_PRELOAD", None)
                 with open("/tmp/sourapple-game-panel.log", "a") as log:
-                    result = subprocess.run([sys.executable, __file__, "--panel", emulator],
+                    result = subprocess.run([sys.executable, __file__, "--panel", emulator, str(int(was_playing))],
                                    env=environment, stderr=log, check=False)
             except OSError as error:
                 print(f"Game overlay unavailable: {error}", file=sys.stderr)
             finally:
                 group_signal(signal.SIGCONT)
-            if result is not None and result.returncode in PANEL_COMMANDS:
-                try:
-                    pickles_command(PANEL_COMMANDS[result.returncode])
-                except OSError as error:
-                    print(f"Pickles action unavailable: {error}", file=sys.stderr)
+            if result is None:
+                return
+            action = PANEL_COMMANDS.get(result.returncode)
+            try:
+                if was_playing and action not in ("quit", "native") and pickles_state().get("menu"):
+                    if not close_pickles_menu():
+                        return
+                if action in ("quicksave", "quickload", "quit"):
+                    pickles_command(action)
+            except OSError as error:
+                print(f"Pickles action unavailable: {error}", file=sys.stderr)
 
     gesture = Gesture()
     try:
         while child.poll() is None:
             if keys.fd is not None:
-                if select.select([keys.fd], [], [], .35)[0]:
+                now = time.monotonic()
+                if now >= next_sample and last_press is None and emulator in ("Game", "Pickles"):
+                    pickles = pickles_state()
+                    next_sample = now + .25
+                if select.select([keys.fd], [], [], .08 if last_press else .25)[0]:
                     keys.check(gesture)
+                if last_press is not None and time.monotonic() - last_press > .55:
+                    last_press = None
+                    if was_playing and pickles_state():
+                        try:
+                            pickles_command("quit")
+                        except OSError as error:
+                            print(f"Pickles action unavailable: {error}", file=sys.stderr)
             else:
                 return child.wait()
     except KeyboardInterrupt:
@@ -342,12 +380,12 @@ def monitor(emulator, argv):
     return child.returncode
 
 
-PANEL_COMMANDS = {20: "quicksave", 21: "quickload", 22: "quit"}
+PANEL_COMMANDS = {20: "quicksave", 21: "quickload", 22: "quit", 23: "native"}
 
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, lambda _sig, _frame: signal.raise_signal(signal.SIGINT))
     if sys.argv[1] == "--panel":
-        action = panel(sys.argv[2])
+        action = panel(sys.argv[2], len(sys.argv) > 3 and sys.argv[3] == "1")
         sys.exit(next((code for code, command in PANEL_COMMANDS.items() if command == action), 0))
     else:
         sys.exit(monitor(sys.argv[1], sys.argv[2:]))

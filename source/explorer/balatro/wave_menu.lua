@@ -12,8 +12,9 @@ local localMods, notice, task = {}, '', nil
 local restartPending = false
 local choices = {'Resume', 'Balatro options', 'Mods', 'Quit game'}
 local quick = {'Volume', 'Brightness', 'Low power', 'Music'}
-local tabOrder = {quick = 1, settings = 2, pause = 3, mods = 3, catalogue = 3}
-local tabs = {'quick', 'settings', 'pause'}
+local tabOrder = {quick = 1, pause = 2, mods = 2, catalogue = 2}
+local tabs = {'quick', 'pause'}
+local networkTask
 local telemetry, nextSample = {}, 0
 local feelInstalled = false
 local function readPath(path)
@@ -84,8 +85,7 @@ local function run(command, name)
     notice = 'Working…'
 end
 local function rowValues()
-    if tab == 'quick' then return {'Music'} end
-    if tab == 'settings' then return quick end
+    if tab == 'quick' then return quick end
     if tab == 'pause' then return choices end
     if tab == 'catalogue' then return catalogue end
     local labels = {'Browse and update mods'}
@@ -103,13 +103,13 @@ local function go(button)
     if button == 'leftshoulder' or button == 'rightshoulder' then
         local delta = button == 'leftshoulder' and -1 or 1
         tab, index = tabs[(tabOrder[tab] + delta - 1) % #tabs + 1], 1
-    elseif (tab == 'quick' or tab == 'settings') and (button == 'dpleft' or button == 'dpright') then
-        quickAction(button == 'dpleft' and 'left' or 'right', tab == 'quick' and 4 or index)
+    elseif (tab == 'quick') and (button == 'dpleft' or button == 'dpright') then
+        quickAction(button == 'dpleft' and 'left' or 'right', index)
     elseif button == 'dpup' then index = (index - 2) % #list + 1
     elseif button == 'dpdown' then index = index % #list + 1
     elseif button == 'b' then goBack()
     elseif button == 'a' then
-        if tab == 'quick' or tab == 'settings' then quickAction('a', tab == 'quick' and 4 or index)
+        if tab == 'quick' then quickAction('a', index)
         elseif tab == 'pause' then
             if index == 1 then active = false
             elseif index == 2 then
@@ -134,6 +134,11 @@ local function home()
     if now - firstTap <= .58 then
         firstTap = -10
         active, tab, index = not active, 'quick', 1
+        if active and (not networkTask or not networkTask:isRunning()) then
+            networkTask=love.thread.newThread(love.filesystem.newFileData(
+                "os.execute('/bin/sh /mnt/mmc/MUOS/theme/sourapple/explorer/quick-status.sh')", 'wave-network.lua'))
+            networkTask:start()
+        end
     else
         firstTap = now
     end
@@ -226,7 +231,7 @@ function love.draw()
     local w,h = g.getDimensions()
     g.scale(w / 640, h / 480)
     fill(0,0,376,480,{.067,.079,.112,1},12)
-    for i,name in ipairs({'home','settings','fps'}) do
+    for i,name in ipairs({'settings','fps'}) do
         local x = 20+(i-1)*53
         if i == tabOrder[tab] then fill(x,12,47,33,{.18,.21,.29,1},7) end
         icon(name,x+11,16)
@@ -239,8 +244,8 @@ function love.draw()
         telemetry={volume=tonumber(readPath('/opt/muos/config/settings/general/volume')) or 0,
             brightness=(value and maximum and maximum>0) and math.floor(value*100/maximum) or 0,
             battery=tonumber(readPath('/sys/class/power_supply/axp2202-battery/capacity')) or 0,
-            wifi=readPath('/sys/class/net/wlan0/operstate')=='up',
-            bluetooth=readPath('/run/muos/bluetooth_state')=='ready',
+            wifi=readPath('/run/sourapple-quick/wifi'),
+            bluetooth=readPath('/run/sourapple-quick/bluetooth'),
             power=readPath('/run/waveos-power-cap')~='' and 'On' or 'Off',
             track=readPath('/run/waveos-now-playing')}
         nextSample=love.timer.getTime()+1
@@ -250,20 +255,41 @@ function love.draw()
     text((telemetry.battery or 0)..'%',316,19,17)
     if tab == 'quick' then
         for i,row in ipairs({
-            {'fps',love.timer.getFPS()..' FPS',love.timer.getFPS()*100/60},
-            {'wifi',telemetry.wifi and 'Connected' or 'Offline',telemetry.wifi and 100 or 0},
-            {'bluetooth',telemetry.bluetooth and 'Ready' or 'Off',telemetry.bluetooth and 100 or 0},
-            {'battery',(telemetry.battery or 0)..'%',telemetry.battery},
+            {'wifi',telemetry.wifi ~= '' and telemetry.wifi or 'Offline'},
+            {'bluetooth',telemetry.bluetooth or ''},
+            {'fps',love.timer.getFPS()..' FPS'},
         }) do
-            local y=70+(i-1)*51
-            icon(row[1],24,y); text(row[2],60,y+4,17); bar(181,y+11,row[3],171)
+            local y=67+(i-1)*31
+            icon(row[1],24,y)
+            text(row[2],60,y+4,16)
         end
-        rule(280)
-        icon('music',25,310)
-        text(telemetry.track ~= '' and telemetry.track or 'No tracks',65,314,17)
-        text('Left / Right  Track    A  Play or pause',25,371,15,{.68,.72,.81})
+        rule(165)
+        for i,row in ipairs({{'volume',telemetry.volume}, {'brightness',telemetry.brightness}, {'power',nil}}) do
+            local y=175+(i-1)*45
+            if index == i then fill(18,y,338,37,{.18,.21,.29,1},7) end
+            icon(row[1],24,y+7)
+            text(quick[i],60,y+10,16)
+            if row[2] then
+                bar(188,y+17,row[2],101)
+                text(row[2]..'%',308,y+10,15)
+            else
+                text(telemetry.power or 'Off',308,y+10,15)
+            end
+        end
+        rule(312)
+        if index == 4 then fill(18,325,338,86,{.18,.21,.29,1},7) end
+        fill(24,334,49,49,{.21,.23,.31,1},7)
+        icon('music',37,347)
+        text(telemetry.track ~= '' and telemetry.track:sub(1, 23) or 'No tracks',82,341,16)
+        icon('previous',245,337)
+        local playing = telemetry.track ~= '' and not telemetry.track:match('^Paused') and not telemetry.track:match('^No tracks')
+        icon(playing and 'pause' or 'play',282,337)
+        icon('next',319,337)
+        bar(82,377,0,252)
+        text('0:00',82,391,13)
+        text('0:00',306,391,13)
     else
-        local title=({settings='Settings',pause='Balatro',mods='Installed mods',catalogue='Mod catalogue'})[tab]
+        local title=({pause='Balatro',mods='Installed mods',catalogue='Mod catalogue'})[tab]
         text(title,22,69,23)
         local entries=rowValues()
         local first=math.max(1,math.min(index-3,#entries-5))
@@ -271,11 +297,7 @@ function love.draw()
             local y=108+(row-first)*43
             if row==index then fill(18,y,338,38,{.18,.21,.29,1},7) end
             text(entries[row],27,y+9,16)
-            if tab == 'settings' then
-                local item=({volume='volume',brightness='brightness'})[entries[row]:lower()]
-                if item then bar(172,y+16,telemetry[item],130); text(telemetry[item]..'%',311,y+9,15)
-                elseif row==3 then text(telemetry.power or 'Off',306,y+9,15) end
-            elseif tab=='mods' then
+            if tab=='mods' then
                 for _,mod in ipairs(localMods) do
                     if mod[1]==entries[row] then
                         text(mod[2],242,y+10,14,mod[2]=='ON' and {.56,.88,.75} or {.69,.73,.81})

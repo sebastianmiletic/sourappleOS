@@ -24,11 +24,12 @@ EDITOR_FOCUS = Path("/run/muos/sourapple-editor-focus")
 STYLES = ("Classic", "Compact", "Bright neighbours", "Single card", "Compact bright")
 HEADER_ART = ("empty", "clock", "wifi-3", "battery", "bluetooth", "title", "battery", "apple", "battery")
 FONTS = ("Theme", "Noto Sans", "Departure Mono", "Micro Knight", "Orbitron", "EB Garamond",
-         "Comic Relief", "Atkinson")
+         "Comic Relief", "Atkinson", "Inter", "Oswald", "Josefin Sans", "Raleway", "Topaz")
 FONT_FILES = ("Noto Sans", "Noto Sans", "Departure Mono", "Micro Knight Plus", "Orbitron",
-              "EB Garamond", "Comic Relief", "Atkinson Hyperlegible")
-FONT_SIZES = ("Theme default", "12 px", "14 px", "16 px", "18 px", "20 px", "22 px", "24 px", "28 px", "32 px")
-FONT_SIZE_VALUES = (0, 12, 14, 16, 18, 20, 22, 24, 28, 32)
+              "EB Garamond", "Comic Relief", "Atkinson Hyperlegible",
+              "Inter", "Oswald", "Josefin Sans", "Raleway", "Topaz")
+FONT_SIZE_VALUES = (0, *range(12, 33, 2))
+FONT_SIZES = ("Theme default", *(f"{size} px" for size in FONT_SIZE_VALUES[1:]))
 OPTIONS = ("Wallpaper", "Tile style", "Font style", "Font size")
 
 
@@ -344,16 +345,20 @@ class Customize:
                 screen.text(entries[i], x + 6, y + 49, 13, max_width=100)
             screen.text(self.message or f"{self.choice+1}/{len(entries)}     A Choose     X Import     B Back", 28, 366, 15)
             return
-        height = len(entries) * 33 + 81
+        visible = min(len(entries), 10)
+        start = min(max(0, self.choice - 4), len(entries) - visible)
+        height = visible * 33 + 81
         top = (480 - height) // 2
         screen.box(136, top, 368, height, (22, 31, 42))
         screen.box(136, top, 368, height, (67, 98, 119), frame=True)
         screen.text(self.popup, 152, top + 10, 20)
-        for index, entry in enumerate(entries):
-            y = top + 42 + 33 * index
+        for index in range(start, start + visible):
+            entry = entries[index]
+            y = top + 42 + 33 * (index - start)
             if index == self.choice:
                 screen.box(147, y, 346, 31, (50, 97, 120))
             if self.popup == "Header":
                 self.draw_icon(index, 157, y + 2)
             screen.text(entry, 196 if self.popup == "Header" else 156, y + 5, 17)
-        screen.text("A Choose     B Back", 153, top + height - 29, 15)
+        hint = f"{self.choice + 1}/{len(entries)}     " if len(entries) > visible else ""
+        screen.text(hint + "A Choose     B Back", 153, top + height - 29, 15)
