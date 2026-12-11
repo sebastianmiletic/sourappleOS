@@ -30,6 +30,10 @@ from pathlib import Path
 from shutil import copy2
 home=Path.cwd()
 backup=home.parent/'backup'
+themes=Path('/mnt/mmc/MUOS/theme')
+legacy, current=themes/'mugar', themes/'sourapple'
+if legacy.is_dir() and not current.exists():
+    legacy.rename(current)
 for file in sorted(home.rglob('*')):
     if not file.is_file():
         continue

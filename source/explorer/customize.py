@@ -268,6 +268,8 @@ class Customize:
         screen.box(0, 0, 640, 480, tint)
         if wallpaper != "-":
             screen.image(HOME / "wallpapers" / wallpaper, 0, 0, 640, 480)
+            if wallpaper.startswith("wall-Live-"):
+                screen.image(HOME / "live" / wallpaper.removeprefix("wall-Live-"), -64, 160, 768, 126)
         for region, values in enumerate(self.header_values()):
             left = (14, 228, 443)[region]
             if self.row == 0 and region == self.header_slot:

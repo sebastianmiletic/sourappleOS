@@ -21,6 +21,26 @@ def update(path, content):
     candidate.replace(path)
 
 
+# Migrate installed scripts left by earlier packages after moving the theme.
+root = Path("/mnt/mmc/MUOS/theme/sourapple")
+for legacy_path in (
+    Path("/opt/muos/script/var/boot.sh"),
+    Path("/opt/muos/script/mux/hotkey.sh"),
+    *Path("/opt/muos/script/launch").glob("*.sh"),
+    Path("/opt/muos/share/emulator/drastic-trngaje/launch.sh"),
+    Path("/mnt/mmc/ROMS/PORTS/Balatro.sh"),
+    root / "explorer/run.sh",
+):
+    if legacy_path.is_file():
+        text = legacy_path.read_text()
+        text = text.replace("/theme/mugar/", "/theme/sourapple/")
+        text = text.replace('theme/active)" != mugar', 'theme/active)" != sourapple')
+        update(legacy_path, text)
+
+active = Path("/opt/muos/config/theme/active")
+if root.is_dir() and active.is_file() and active.read_text().strip() == "mugar":
+    update(active, "sourapple")
+
 # muOS's DVD screensaver uses the theme's 640x480/image/screensaver.png asset.
 saver_type = Path("/opt/muos/config/settings/power/saver_type")
 if saver_type.is_file():
@@ -38,7 +58,7 @@ if layout.exists() and settings.exists():
         fields["mode"] = single["index"]
         update(settings, json.dumps(fields, indent=2) + "\n")
 
-panel = Path("/mnt/mmc/MUOS/theme/mugar/explorer/game-panel.py")
+panel = Path("/mnt/mmc/MUOS/theme/sourapple/explorer/game-panel.py")
 for path, title, start in (
     (Path("/opt/muos/script/launch/ext-ppsspp.sh"), "PPSSPP", './PPSSPP --pause-menu-exit "$FILE"'),
     (drastic / "launch.sh", "Nintendo DS", './drastic "$1"'),
@@ -71,6 +91,11 @@ if homebrew.is_file() and (psp / "core.cfg").exists() and not assignment.exists(
 boot = Path("/opt/muos/script/var/boot.sh")
 if boot.is_file() and panel.is_file():
     original = boot.read_text()
+    check = '[ -r /opt/muos/frontend/custom/libmugar-launch.so ] &&'
+    active_check = '[ "$(GET_VAR config theme/active)" = sourapple ] &&'
+    if active_check not in original:
+        original = original.replace(check, check + "\n\t\t" + active_check, 1)
+        update(boot, original)
     native = r'(?m)^([ \t]*)("(?:/opt/muos/frontend/(?:module/)?|\$MUOS_FRONTEND_DIR/)\$MODULE" "\$@")$'
     def wrap_native(match):
         indent, invoke = match.groups()
@@ -94,3 +119,39 @@ if boot.is_file() and panel.is_file():
             f'{indent}else\n{indent}\tenv LD_PRELOAD={library} {invoke}\n{indent}fi ||'
         )
     update(boot, re.sub(preloaded, wrap_preloaded, original, count=1))
+
+# Delay the stock suspend by one gesture window. Route double-press through
+# the firmware's own idle display so the active renderer owns the screen.
+hotkey = Path("/opt/muos/script/mux/hotkey.sh")
+if hotkey.is_file():
+    original = hotkey.read_text()
+    short = "\t\tSLEEP_SHORT | SLEEP_LONG) SLEEP ;;"
+    gesture = """		SLEEP_SHORT)
+			if [ "$(GET_VAR config theme/active)" != sourapple ]; then
+				SLEEP
+			elif [ -n "${SOUR_POWER_PENDING:-}" ]; then
+				SOUR_POWER_PENDING=
+				IS_NORMAL_MODE && IS_HANDHELD_MODE && DISPLAY_IDLE
+			else
+				SOUR_POWER_SERIAL=$((${SOUR_POWER_SERIAL:-0} + 1))
+				SOUR_POWER_PENDING="$SOUR_POWER_SERIAL"
+				(sleep .42; printf 'SOUR_SLEEP_%s\\n' "$SOUR_POWER_SERIAL" >&3) &
+			fi
+			;;
+		SOUR_SLEEP_*)
+			if [ "${1#SOUR_SLEEP_}" = "${SOUR_POWER_PENDING:-}" ]; then
+				SOUR_POWER_PENDING=
+				SLEEP
+			fi
+			;;
+		SLEEP_LONG) SOUR_POWER_PENDING=; SLEEP ;;"""
+    if original.count(short) == 1:
+        update(hotkey, original.replace(short, gesture))
+
+# F1 2009 (ULUS-10449) can drop an occasional render frame instead of
+# slowing PSP timing and audio. Leave an existing per-game profile in place.
+psp_system = Path("/opt/muos/share/emulator/ppsspp/.config/ppsspp/PSP/SYSTEM")
+f1_profile = psp_system / "ULUS10449_ppsspp.ini"
+if psp_system.is_dir() and not f1_profile.exists():
+    with f1_profile.open("x") as f:
+        f.write("[Graphics]\nInternalResolution = 1\nFrameSkip = 1\nAutoFrameSkip = True\n")

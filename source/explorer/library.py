@@ -94,7 +94,6 @@ def assigned_catalogue(folder, aliases):
     return aliases.get(clean(folder.name))
 
 def consoles():
-    aliases = catalogue_map()
     folders = [folder for base in ROM_ROOTS if base.is_dir()
                for folder in base.iterdir() if folder.is_dir()
                and not folder.name.startswith(".") and folder.name.upper() != "APPS"]
@@ -106,6 +105,7 @@ def consoles():
                     for key, name, art, cat, files in index["consoles"]]
     except (OSError, KeyError, ValueError, TypeError):
         pass
+    aliases = catalogue_map()
     found = {}
     for folder in folders:
         key = folder.name.upper()
@@ -120,7 +120,7 @@ def consoles():
     consoles = [(key, name, art, catalogue, sorted(items, key=lambda file: stem(file).casefold()))
                 for key, (name, art, catalogue, items) in result]
     try:
-        temporary = INDEX.with_suffix(".new")
+        temporary = INDEX.with_suffix(f".{os.getpid()}.new")
         temporary.write_text(json.dumps({"stamp": stamp, "consoles": consoles}, default=str))
         temporary.replace(INDEX)
     except OSError:
@@ -221,3 +221,7 @@ class Favourites:
                 temporary.unlink(missing_ok=True)
         self.entries[key] = (title, game, [destination])
         return True
+
+
+if __name__ == "__main__":
+    consoles()

@@ -1,61 +1,165 @@
 """Show a controller overlay over a frozen frame, then resume the owned emulator."""
 
 import fcntl
+import json
 import os
 from pathlib import Path
 import select
 import signal
-import struct
 import subprocess
+import stat
 import sys
-import tempfile
 import time
 
 import display as gfx
-from browse import HomeInput
 
 ROOT = Path(__file__).resolve().parent
 SYSTEM = Path("/sys/class/graphics/fb0")
+PICKLES = Path("/run/muos/pickles")
 ART = ROOT.parent / "quick-icons"
 BUTTONS = {304: "select", 305: "back", 310: "prev_tab", 311: "next_tab", 316: "home",
            544: "up", 545: "down", 546: "left", 547: "right"}
 GRAB_INPUT = 0x40044590  # EVIOCGRAB on aarch64 Linux
 HAT = {16: ("left", "right"), 17: ("up", "down")}
-CONTROLS = (("Volume", "volume"), ("Brightness", "brightness"), ("Low power", "power"),
-            ("Previous track", "music"), ("Play or pause", "music"), ("Next track", "music"))
+CONTROLS = (
+    ("volume", {"left": "volume-down", "right": "volume-up", "select": "mute"}),
+    ("brightness", {"left": "brightness-down", "right": "brightness-up"}),
+    ("power", {"select": "power"}),
+    ("music", {"left": "previous", "right": "next", "select": "music"}),
+)
+INK = (17, 20, 29)
+EDGE = (47, 53, 70)
+FOCUS = (48, 56, 77)
+SLATE = (153, 161, 186)
 
 
-def snapshot(path):
-    """Read the current pan buffer on the RG35XX Pro's 32-bit framebuffer."""
-    stride = int((SYSTEM / "stride").read_text())
-    x, y = map(int, (SYSTEM / "pan").read_text().split(","))
-    if stride < 2560 or (SYSTEM / "bits_per_pixel").read_text().strip() != "32":
-        return
-    with open("/dev/fb0", "rb", buffering=0) as fb:
-        fb.seek(y * stride)
-        memory = fb.read(480 * stride)
-    if len(memory) != 480 * stride:
-        return
-    pixels = b"".join(memory[i * stride + x * 4:i * stride + x * 4 + 2560] for i in range(480))
-    info = struct.pack("<IiiHHIIiiII", 40, 640, -480, 1, 32, 0, len(pixels), 0, 0, 0, 0)
-    path.write_bytes(struct.pack("<2sIHHI", b"BM", 54 + len(pixels), 0, 0, 54) + info + pixels)
+def rounded(screen, x, y, width, height, radius, tint):
+    screen.box(x + radius, y, width - radius * 2, height, tint)
+    for row in range(radius):
+        inset = radius - int((radius ** 2 - (radius - row - .5) ** 2) ** .5)
+        screen.draw_line(x + inset, y + row, x + width - inset - 1, y + row, tint)
+        bottom = y + height - row - 1
+        screen.draw_line(x + inset, bottom, x + width - inset - 1, bottom, tint)
+    screen.box(x, y + radius, width, height - radius * 2, tint)
 
 
-def gauge(screen, y, icon, label, value, amount):
-    screen.image(ART / (icon + ".png"), 21, y, 24, 24)
-    screen.text(label, 54, y + 3, 15, max_width=86)
-    screen.text(value, 197, y + 3, 15, align="right", max_width=58)
-    screen.box(210, y + 10, 142, 7, (45, 50, 64))
-    if amount > 0:
-        screen.box(210, y + 10, int(142 * min(100, amount) / 100), 7, (149, 159, 187))
+def bar(screen, x, y, width, amount):
+    rounded(screen, x, y, width, 6, 3, EDGE)
+    length = max(0, min(width, round(width * amount / 100)))
+    if length:
+        rounded(screen, x, y, length, 6, min(3, length // 2), SLATE)
 
+
+def icon(screen, name, x, y, size=22):
+    screen.image(ART / f"{name}.png", x, y, size, size)
+
+
+def draw_quick(screen, selection, cpu):
+    for i, (symbol, file, fallback) in enumerate((
+        ("wifi", "wifi", "Offline"), ("bluetooth", "bluetooth", ""),
+    )):
+        y = 66 + i * 29
+        icon(screen, symbol, 23, y)
+        screen.text(gfx.read(f"/run/sourapple-quick/{file}") or fallback, 57, y + 2, 17, max_width=292)
+    ram, total = gfx.memory()
+    gpu = number("/sys/class/devfreq/gpu/load")
+    temp = gfx.temperatures()
+    for i, (symbol, label, amount, heat) in enumerate((
+        ("cpu", "CPU", cpu, temp.get("cpu_thermal_zone", "")),
+        ("gpu", "GPU", gpu, temp.get("gpu_thermal_zone", "")),
+        ("ram", "RAM", ram * 100 // max(1, total), ""),
+    )):
+        y = 131 + i * 28
+        icon(screen, symbol, 23, y)
+        screen.text(label, 57, y + 2, 15)
+        screen.text(f"{amount:.0f}%   {heat}".strip(), 205, y + 2, 15, align="right")
+        bar(screen, 220, y + 9, 125, amount)
+    screen.draw_line(20, 221, 354, 221, EDGE)
+    volume = number("/opt/muos/config/settings/general/volume")
+    brightness = number("/opt/muos/config/settings/general/brightness")
+    maximum = number("/opt/muos/device/config/screen/bright")
+    low = Path("/run/waveos-power-cap").is_file()
+    for i, (symbol, label, amount) in enumerate((
+        ("volume", "Volume", volume), ("brightness", "Brightness", brightness * 100 // max(1, maximum)),
+        ("power", "Low power", None),
+    )):
+        y = 229 + i * 32
+        if i == selection:
+            rounded(screen, 18, y, 340, 29, 6, FOCUS)
+        icon(screen, symbol, 23, y + 3)
+        screen.text(label, 57, y + 6, 15)
+        screen.text(f"{amount}%" if amount is not None else ("On" if low else "Off"),
+                    344, y + 6, 15, align="right")
+        if amount is not None:
+            bar(screen, 191, y + 13, 105, amount)
+    screen.draw_line(20, 331, 354, 331, EDGE)
+    if selection == 3:
+        rounded(screen, 18, 340, 340, 82, 8, FOCUS)
+    rounded(screen, 23, 350, 48, 48, 8, EDGE)
+    icon(screen, "music", 34, 360, 26)
+    state = gfx.read("/run/waveos-now-playing", "No tracks")
+    screen.text(state, 83, 351, 17, max_width=151)
+    play = "pause" if state != "No tracks" and not state.startswith(("Paused", "No tracks")) else "play"
+    for x, symbol in ((244, "previous"), (281, play), (318, "next")):
+        icon(screen, symbol, x, 349, 25)
+    bar(screen, 83, 392, 260, 0)
+    screen.text("0:00", 83, 403, 13)
+    screen.text("0:00", 345, 403, 13, align="right")
+
+
+def draw_panel(screen, tab, selection, cpu, label, options=(), game_selection=0, metadata=None):
+    rounded(screen, 0, 0, 376, 480, 12, INK)
+    for index, symbol in enumerate(("settings", "fps")):
+        x = 19 + index * 56
+        if index == tab:
+            rounded(screen, x, 12, 48, 34, 7, FOCUS)
+        icon(screen, symbol, x + 12, 17, 24)
+    screen.text(time.strftime("%H:%M"), 216, 19, 17)
+    icon(screen, "battery", 286, 17, 22)
+    battery = gfx.battery()
+    screen.text(f"{battery}%" if battery is not None else "—", 352, 19, 17, align="right")
+    for y in (54, 433):
+        screen.draw_line(20, y, 355, y, EDGE)
+    if tab == 0:
+        draw_quick(screen, selection, cpu)
+    else:
+        metadata = metadata or {}
+        screen.text(metadata.get("name") or label, 22, 79, 20, max_width=326)
+        if metadata.get("fps"):
+            screen.text(f"{metadata['fps']:.1f} FPS", 22, 107, 15)
+        for index, (title, _) in enumerate(options):
+            y = 138 + index * 46
+            if index == game_selection:
+                rounded(screen, 19, y, 337, 41, 8, FOCUS)
+            screen.text(title, 34, y + 11, 17)
+    screen.text("L/R Tabs     A Select     B Back", 22, 449, 15)
 
 def number(path):
     value = gfx.read(path)
     return int(value) if value.isdecimal() else 0
 
 
-def panel(frame, emulator):
+def pickles_state():
+    try:
+        state = json.loads((PICKLES / "now.json").read_text())
+        if not stat.S_ISFIFO((PICKLES / "control").stat().st_mode) or time.time() - state["updated"] > 5:
+            return {}
+        return state
+    except (OSError, KeyError, TypeError, ValueError):
+        return {}
+
+
+def pickles_command(command):
+    fd = os.open(PICKLES / "control", os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    try:
+        os.write(fd, f"{command}\n".encode())
+    finally:
+        os.close(fd)
+
+
+def panel(emulator):
+    from browse import HomeInput
+
     # Draw off-screen. A second fbcon window would switch the emulator's display mode.
     screen = gfx.Display(offscreen=True)
     pixel_format = gfx.api(gfx.SDL, "SDL_MasksToPixelFormatEnum", gfx.U, gfx.I, gfx.U, gfx.U, gfx.U, gfx.U)
@@ -67,6 +171,10 @@ def panel(frame, emulator):
     fb = os.open("/dev/fb0", os.O_RDWR)
     position = offset_y * stride
     original = os.pread(fb, stride * 480, position)
+    if len(original) != stride * 480:
+        os.close(fb)
+        screen.close()
+        return
     pixels = (gfx.B * (stride * 480))()
     format_id = pixel_format(32, 0xff0000, 0x00ff00, 0x0000ff, 0)
     controller = HomeInput()
@@ -81,9 +189,18 @@ def panel(frame, emulator):
         screen.close()
         os.close(fb)
         return
-    tab = selection = 0
+    metadata = pickles_state() if emulator == "Game" or emulator == "Pickles" else {}
+    options = [("Resume", "")]
+    if metadata.get("saves") and not metadata.get("menu"):
+        options.append(("Quick save", "quicksave"))
+        if metadata.get("quicksave"):
+            options.append(("Quick load", "quickload"))
+    if metadata:
+        options.append(("Return Home", "quit"))
+    tab = selection = game_selection = 0
     running = dirty = True
-    job = None
+    job = network_job = None
+    network_refresh = 0
     previous_cpu = gfx.cpu_sample()
     cpu = 0
     next_sample = 0
@@ -97,28 +214,31 @@ def panel(frame, emulator):
                 if kind == 1:
                     mapped = BUTTONS.get(code)
                     # Leave on release so the resumed app never sees a stray Back.
-                    if value == 0 and (mapped == "back" or (mapped == "select" and tab == 2)
+                    if value == 0 and (mapped == "back" or (mapped == "select" and tab == 1)
                                        or (mapped == "home" and time.monotonic() > can_close)):
                         running = False
+                        if mapped == "select" and tab == 1 and options[game_selection][1]:
+                            return options[game_selection][1]
                         break
                     if value == 1:
                         key = mapped
                 elif kind == 3 and code in HAT and value:
                     key = HAT[code][value > 0]
                 if key in ("prev_tab", "next_tab"):
-                    tab = (tab + (1 if key == "next_tab" else -1)) % 3
+                    tab = (tab + (1 if key == "next_tab" else -1)) % 2
                 elif key in ("up", "down") and tab == 1:
+                    game_selection = (game_selection + (-1 if key == "up" else 1)) % len(options)
+                elif key in ("up", "down") and tab == 0:
                     selection = (selection + (-1 if key == "up" else 1)) % len(CONTROLS)
-                elif key in ("select", "left", "right") and tab == 1 and (job is None or job.poll() is not None):
-                    action = (
-                        {"left": "volume-down", "right": "volume-up", "select": "mute"},
-                        {"left": "brightness-down", "right": "brightness-up"},
-                        {"select": "power"}, {"select": "previous"}, {"select": "music"}, {"select": "next"},
-                    )[selection].get(key)
+                elif key in ("select", "left", "right") and tab == 0 and (job is None or job.poll() is not None):
+                    action = CONTROLS[selection][1].get(key)
                     if action:
                         job = subprocess.Popen(["/bin/sh", str(ROOT / "wave-controls.sh"), action])
                 dirty |= bool(key)
             now = time.monotonic()
+            if now >= network_refresh and (network_job is None or network_job.poll() is not None):
+                network_job = subprocess.Popen(["/bin/sh", str(ROOT / "quick-status.sh")])
+                network_refresh = now + 4
             if now >= next_sample:
                 total, idle = gfx.cpu_sample()
                 cpu = (100 * (1 - (idle - previous_cpu[1]) / (total - previous_cpu[0]))
@@ -127,57 +247,20 @@ def panel(frame, emulator):
                 next_sample = now + 1
                 dirty = True
             if dirty:
-                screen.box(0, 0, 640, 480, (15, 19, 28))
-                if frame.exists():
-                    screen.image(frame, 0, 0, 640, 480)
-                screen.box(0, 0, 376, 480, (17, 20, 29))
-                screen.box(0, 0, 376, 480, (52, 57, 73), frame=True)
-                battery = gfx.battery() or 0
-                for i, (label, icon) in enumerate((("Home", "home"), ("Settings", "settings"), ("Game", "fps"))):
-                    x = 19 + i * 56
-                    if i == tab:
-                        screen.box(x, 12, 48, 33, (49, 57, 77))
-                    screen.image(ART / (icon + ".png"), x + 12, 16, 24, 24)
-                screen.text(time.strftime("%H:%M"), 216, 19, 17)
-                screen.text(f"{battery}%", 352, 19, 17, align="right")
-                for y in (54, 433):
-                    screen.draw_line(20, y, 355, y, (66, 70, 88))
-                if tab == 0:
-                    ram, total = gfx.memory()
-                    wifi = gfx.read("/sys/class/net/wlan0/operstate") == "up"
-                    bluetooth = gfx.read("/run/muos/bluetooth_state") == "ready"
-                    for i, (icon, title, value, amount) in enumerate((
-                        ("wifi", "Wi-Fi", "Online" if wifi else "Offline", wifi * 100),
-                        ("bluetooth", "Bluetooth", "Ready" if bluetooth else "Off", bluetooth * 100),
-                        ("battery", "Battery", f"{battery}%", battery),
-                        ("cpu", "CPU", f"{cpu:.0f}%", cpu),
-                        ("ram", "RAM", f"{ram * 100 // total if total else 0}%", ram * 100 / total if total else 0),
-                    )):
-                        gauge(screen, 70 + i * 47, icon, title, value, amount)
-                    screen.draw_line(20, 316, 355, 316, (66, 70, 88))
-                    screen.image(ART / "music.png", 20, 340, 32, 32)
-                    screen.text(gfx.read("/run/waveos-now-playing", "No tracks"), 69, 347, 17, max_width=280)
-                elif tab == 1:
-                    for i, (label, icon) in enumerate(CONTROLS):
-                        y = 69 + i * 55
-                        if i == selection:
-                            screen.box(18, y, 337, 43, (48, 56, 75))
-                        screen.image(ART / (icon + ".png"), 28, y + 10, 25, 25)
-                        screen.text(label, 64, y + 10, 17)
-                        if i < 2:
-                            percent = number("/opt/muos/config/settings/general/" + ("volume" if i == 0 else "brightness"))
-                            maximum = number("/opt/muos/device/config/screen/bright")
-                            if i == 1 and maximum:
-                                percent = percent * 100 // maximum
-                            screen.text(f"{percent}%", 340, y + 10, 17, align="right")
-                else:
-                    screen.text(emulator, 22, 83, 26)
-                    screen.box(19, 138, 337, 44, (49, 57, 77))
-                    screen.text("Resume game", 34, 150, 20)
-                screen.text("L/R Tabs     A Select     B Resume", 22, 449, 15)
+                draw_panel(screen, tab, selection, cpu, emulator, options, game_selection, metadata)
                 if read_pixels(screen.renderer, None, format_id, pixels, stride) != 0:
                     raise RuntimeError(gfx.error())
-                os.pwrite(fb, pixels, position)
+                # Composite just the panel. Keep the original app visible elsewhere.
+                composed = bytearray(original)
+                rendered = memoryview(pixels).cast("B")
+                for y in range(480):
+                    edge = min(y, 479 - y, 12)
+                    inset = 12 - int((144 - (12 - edge) ** 2) ** .5)
+                    start = y * stride
+                    left = start + inset * 4
+                    right = start + (376 - inset) * 4
+                    composed[left:right] = rendered[left:right]
+                os.pwrite(fb, composed, position)
                 dirty = False
     finally:
         try:
@@ -189,6 +272,8 @@ def panel(frame, emulator):
 
 
 def monitor(emulator, argv):
+    from browse import HomeInput
+
     # The native content loader and its emulator-specific launch scripts can be nested.
     # Let the outer launch own the controller gesture exactly once.
     if os.environ.get("SOURAPPLE_PANEL_OWNER"):
@@ -221,21 +306,24 @@ def monitor(emulator, argv):
             # Check before freezing so an unsupported video mode cannot stall play.
             if gfx.read(SYSTEM / "bits_per_pixel") != "32" or gfx.read(SYSTEM / "stride") != "2560":
                 return
-            with tempfile.TemporaryDirectory(prefix="sourapple-panel-") as temp:
-                frame = Path(temp) / "screen.bmp"
+            result = None
+            try:
+                group_signal(signal.SIGSTOP)
+                environment = os.environ.copy()
+                environment.pop("LD_LIBRARY_PATH", None)
+                environment.pop("LD_PRELOAD", None)
+                with open("/tmp/sourapple-game-panel.log", "a") as log:
+                    result = subprocess.run([sys.executable, __file__, "--panel", emulator],
+                                   env=environment, stderr=log, check=False)
+            except OSError as error:
+                print(f"Game overlay unavailable: {error}", file=sys.stderr)
+            finally:
+                group_signal(signal.SIGCONT)
+            if result is not None and result.returncode in PANEL_COMMANDS:
                 try:
-                    group_signal(signal.SIGSTOP)
-                    snapshot(frame)
-                    environment = os.environ.copy()
-                    environment.pop("LD_LIBRARY_PATH", None)
-                    environment.pop("LD_PRELOAD", None)
-                    with open("/tmp/sourapple-game-panel.log", "a") as log:
-                        subprocess.run([sys.executable, __file__, "--panel", str(frame), emulator],
-                                       env=environment, stderr=log, check=False)
+                    pickles_command(PANEL_COMMANDS[result.returncode])
                 except OSError as error:
-                    print(f"Game overlay unavailable: {error}", file=sys.stderr)
-                finally:
-                    group_signal(signal.SIGCONT)
+                    print(f"Pickles action unavailable: {error}", file=sys.stderr)
 
     gesture = Gesture()
     try:
@@ -254,9 +342,12 @@ def monitor(emulator, argv):
     return child.returncode
 
 
+PANEL_COMMANDS = {20: "quicksave", 21: "quickload", 22: "quit"}
+
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, lambda _sig, _frame: signal.raise_signal(signal.SIGINT))
     if sys.argv[1] == "--panel":
-        panel(Path(sys.argv[2]), sys.argv[3])
+        action = panel(sys.argv[2])
+        sys.exit(next((code for code, command in PANEL_COMMANDS.items() if command == action), 0))
     else:
         sys.exit(monitor(sys.argv[1], sys.argv[2:]))

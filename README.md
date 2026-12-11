@@ -14,7 +14,7 @@ sourappleOS is the Mugar-based theme and launcher for the RG35XX Pro running Mus
 The package includes the theme, console artwork, Quick controls, the in-game Pickles colour scheme, the Balatro menu and mod-manager source, and the two terminal launchers. Games, game saves, the purchased Balatro file, imported mods, authentication, Wi-Fi settings and SSH keys stay on the original card. PortMaster must install the game before applying the Balatro menu. Run this on the handheld after Balatro has built its handheld copy.
 
 ```sh
-python3 /mnt/mmc/MUOS/theme/mugar/explorer/balatro/install-menu.py
+python3 /mnt/mmc/MUOS/theme/sourapple/explorer/balatro/install-menu.py
 ```
 
 ## Controls
@@ -36,21 +36,23 @@ python3 /mnt/mmc/MUOS/theme/mugar/explorer/balatro/install-menu.py
 
 ## Update an existing WaveOS card
 
-Build the launcher at the MustardOS revision listed above using `source/build-launcher.sh`. Run `python3 source/stage-sourapple.py STAGING_DIRECTORY` with Pillow installed and archive its contents as `SourAppleOS-update.tar.gz`. Run `./update-handheld.sh root@HANDHELD_IP` from this directory. The staged update backs up each file it replaces and leaves the game library, saves, and Home layout on the card.
+Build the launcher at the MustardOS revision listed above using `source/build-launcher.sh`. Run `python3 source/stage-sourapple.py STAGING_DIRECTORY` with Pillow installed and archive its contents as `SourAppleOS-update.tar.gz`. Run `./update-handheld.sh root@HANDHELD_IP` from this directory. The staged update backs up each file it replaces and leaves the game library, saves, and Home layout on the card. It migrates the old `mugar` directory to `sourapple` and updates existing launcher paths.
 
 ## Current build notes
 
-The installed app and game launchers share the double-Home panel on the handheld framebuffer. Balatro retains its own Mods tab. In the shared panel, L1/R1 change tabs and B resumes. The shared panel requires the 640 × 480 32-bit handheld display. DraStic defaults to a single full-size screen. Press R2 to switch screens when a DS title needs the touch display.
+The installed app and game launchers share the double-Home panel on the handheld framebuffer. Balatro retains its own Mods tab. In the shared panel, L1/R1 change tabs and B resumes. The shared panel requires the 640 × 480 32-bit handheld display. Volume, brightness, low power and music are on the first page. For supported Pickles games, the Game tab offers Quick save, Quick load when a quicksave exists, and Return Home through Pickles' normal exit and autosave handling. Other games use their own save system. DraStic defaults to a single full-size screen. Press R2 to switch screens when a DS title needs the touch display.
 
-The supplied Apple artwork is in `assets/sourapple.jpg`. Home shows the pixel logo and the bootloader uses the matching full-screen artwork. The update includes it as the 640×480 DVD screensaver image and selects the DVD saver while keeping a backup of the previous power setting.
+For detnsw, run `python3 /mnt/mmc/MUOS/theme/sourapple/explorer/detnsw.py` in Mustard Terminal. Use the school username and password and the RADIUS CA and server name provided by the school. The password prompt does not echo. The helper switches back to the previous network if authentication fails.
+
+The supplied Apple artwork is in `assets/sourapple.jpg`. Home shows the pixel logo and the bootloader uses the matching full-screen artwork. The update uses the cropped logo as the DVD sprite. Double-tap Power to start it. A single Power tap goes through muOS suspend after the 420 ms gesture window. Each wall bounce has a 5% chance to aim the next pass toward a corner.
 
 OpenCloud for muOS 0.1.1 is bundled as a package and launches from its Home tile. Saved account activity uses OpenCloud’s own device sign-in. The restore script uses the device's FFmpeg for streaming. GitHub is the official CLI in a terminal launcher and needs its own sign-in. YouTube searches public videos and hands supported streams to the built-in player.
 
-The Sharky Pro display demo uses a decorative Bruce-style menu. Only the highlighted menu item changes; selecting it launches no features or tools. Its UI attribution and AGPL-3.0 license are included alongside the source. The power button is handled by muOS's separate hotkey service, so this theme update does not alter its short-press behavior or add a double-press screensaver shortcut; that needs a system-level change and on-device validation.
+The Sharky Pro display demo uses a decorative Bruce-style menu. Only the highlighted menu item changes; selecting it launches no features or tools. Its UI attribution and AGPL-3.0 license are included alongside the source.
 
 The Balatro overlay includes the Quick controls and Game tabs, opened with two Home presses. The Mods screen stages changes and shows Restart Balatro when the selection changes. Steamodded and the ARM64 Lovely loader were tested in the actual PortMaster game. Compatibility fixes for the small-screen HUD apply when Balatro starts. The individual add-ons still have their own requirements.
 
-The ARM64 Lovely library is in `packages/liblovely-waveos-aarch64.so`. After restoring the theme and installing and launching PortMaster Balatro for the first time, copy the library to the device and run `sh /mnt/mmc/MUOS/theme/mugar/explorer/balatro/enable-loader.sh /path/to/liblovely-waveos-aarch64.so`.
+The ARM64 Lovely library is in `packages/liblovely-waveos-aarch64.so`. After restoring the theme and installing and launching PortMaster Balatro for the first time, copy the library to the device and run `sh /mnt/mmc/MUOS/theme/sourapple/explorer/balatro/enable-loader.sh /path/to/liblovely-waveos-aarch64.so`.
 
 The GTA III package contains the PortMaster wrapper. It needs data from the original PC release of GTA III. The official image, overlay and packages have SHA-256 entries in `SHA256SUMS`.
 

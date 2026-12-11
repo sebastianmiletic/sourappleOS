@@ -11,22 +11,22 @@ from PIL import Image
 source = Path(__file__).resolve().parent
 project = source.parent
 stage = Path(sys.argv[1])
-theme = stage / "mnt/mmc/MUOS/theme/mugar"
+theme = stage / "mnt/mmc/MUOS/theme/sourapple"
 theme.mkdir(parents=True, exist_ok=True)
 subprocess.run([sys.executable, str(source / "build-art.py"), str(theme),
                 "--wallpaper", str(project / "assets/moonrise.png")], check=True)
-(theme / "name.txt").write_text("sourappleOS\n")
+(theme / "name.txt").write_text("sourapple\n")
 files = {
     "opt/muos/frontend/custom/libmugar-launch.so": source / "libmugar-launch.so",
     "opt/muos/script/mux/frontend.sh": source / "explorer/frontend.epic",
     "mnt/mmc/MUOS/logo/sourappleOS.png": project / "sourappleOS.png",
     "mnt/mmc/MUOS/development/sourapple-configure.py": source / "configure-handheld.py",
 }
-for name in ("browse.py", "customize.py", "display.py", "sharky.py", "game-panel.py", "library.py",
+for name in ("browse.py", "customize.py", "display.py", "sharky.py", "game-panel.py", "library.py", "quick-status.sh", "detnsw.py",
              "BRUCE-UI-LICENSE", "BRUCE-UI-ATTRIBUTION.md"):
-    files[f"mnt/mmc/MUOS/theme/mugar/explorer/{name}"] = source / "explorer" / name
+    files[f"mnt/mmc/MUOS/theme/sourapple/explorer/{name}"] = source / "explorer" / name
 for name in ("wave_menu.lua", "mods.py", "install-menu.py"):
-    files[f"mnt/mmc/MUOS/theme/mugar/explorer/balatro/{name}"] = source / "explorer/balatro" / name
+    files[f"mnt/mmc/MUOS/theme/sourapple/explorer/balatro/{name}"] = source / "explorer/balatro" / name
 for target, original in files.items():
     path = stage / target
     path.parent.mkdir(parents=True, exist_ok=True)

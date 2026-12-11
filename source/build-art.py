@@ -1,5 +1,6 @@
 """Rasterize the supplied logo and small controller UI assets for muOS."""
 import argparse
+import math
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageOps
 
@@ -32,7 +33,7 @@ boot_path = theme / "640x480/image/bootlogo.bmp"
 boot_path.parent.mkdir(parents=True, exist_ok=True)
 boot.save(boot_path)
 palette = "#c7ccdb"
-for name in ("home", "settings", "clock", "title", "empty", "play"):
+for name in ("home", "settings", "clock", "title", "empty", "play", "pause", "previous", "next"):
     image = Image.new("RGBA", (32, 32))
     pen = ImageDraw.Draw(image)
     if name == "home":
@@ -52,6 +53,15 @@ for name in ("home", "settings", "clock", "title", "empty", "play"):
     elif name == "empty":
         pen.rounded_rectangle((4,4,28,28), radius=6, outline=palette, width=2)
         pen.line((11,16,21,16), fill=palette, width=2)
+    elif name == "pause":
+        pen.rounded_rectangle((8, 7, 13, 25), 1, fill=palette)
+        pen.rounded_rectangle((19, 7, 24, 25), 1, fill=palette)
+    elif name == "previous":
+        pen.rectangle((5, 7, 8, 25), fill=palette)
+        pen.polygon(((10, 16), (25, 7), (25, 25)), fill=palette)
+    elif name == "next":
+        pen.rectangle((24, 7, 27, 25), fill=palette)
+        pen.polygon(((7, 7), (22, 16), (7, 25)), fill=palette)
     else:
         pen.polygon([(11,6),(26,16),(11,26)], fill=palette)
     image.save(icons / (name+".png"))
@@ -60,8 +70,8 @@ for name in ("home", "settings", "clock", "title", "empty", "play"):
 for bars in range(4):
     image = Image.new("RGBA", (32, 32))
     pen = ImageDraw.Draw(image)
-    for index, height in enumerate((6, 11, 17, 24)):
-        x = 3 + index * 7
+    for index, height in enumerate((8, 16, 25)):
+        x = 4 + index * 9
         tint = palette if index < bars else "#535967"
         pen.rounded_rectangle((x, 29-height, x+4, 29), radius=1, fill=tint)
     image.save(icons / f"wifi-{bars}.png")
@@ -124,7 +134,55 @@ if args.wallpaper:
         fitted = ImageOps.fit(photo.convert("RGB"), (640, 480), Image.Resampling.LANCZOS)
         fitted.save(walls / "wall-Image-Moonrise.png", optimize=True)
 
-# The built-in DVD screensaver bounces this logo; users can still choose any other muOS saver.
-screensaver = theme / "640x480/image/screensaver.png"
-screensaver.parent.mkdir(parents=True, exist_ok=True)
-boot.save(screensaver, optimize=True)
+# The stock DVD saver scales the image as a sprite.
+ImageOps.contain(apple, (106, 106), Image.Resampling.NEAREST).save(
+    theme / "640x480/image/screensaver.png", optimize=True
+)
+
+# A small moving ribbon overlays these PSP-inspired gradients in Home.
+live = theme / "home-slide/live"
+live.mkdir(exist_ok=True)
+for title, colors in {
+    "Ice": ("#0e1528", "#253b64", "#9ec9fc"),
+    "Violet": ("#21172e", "#49345f", "#e2aefe"),
+    "Ocean": ("#0c2028", "#20555c", "#8adcd4"),
+    "Ember": ("#2b191b", "#633a36", "#fbb58f"),
+    "Rose": ("#241927", "#654252", "#f6bfd5"),
+}.items():
+    bg = ImageOps.colorize(Image.linear_gradient("L"), colors[0], colors[1]).resize((640, 480))
+    bg.save(walls / f"wall-Live-{title}.png", optimize=True)
+    ribbon = Image.new("RGBA", (768, 126))
+    draw = ImageDraw.Draw(ribbon)
+    rgb = tuple(bytes.fromhex(colors[2][1:]))
+    for band in range(12):
+        wave = [(x, round(62 + (24 + band) * math.sin(x / 119 + band / 13) +
+                          13 * math.sin(x / 61 + band / 8))) for x in range(0, 774, 6)]
+        draw.line(wave, fill=(*rgb, 26 + band * 3), width=1)
+    ribbon.save(live / f"{title}.png", optimize=True)
+
+tiles = theme / "home-slide"
+for name, photo in (("balatro", "balatro.jpeg"), ("fishy", "sharkypro.jpg"), ("opencloud", None)):
+    for suffix, (width, height) in {
+        "": (268, 352), "-bright": (166, 217), "-compact": (230, 302), "-side": (166, 217)
+    }.items():
+        if photo:
+            with Image.open(project / "assets" / photo) as source:
+                frame = ImageOps.pad(ImageOps.exif_transpose(source).convert("RGB"), (width, height),
+                                     Image.Resampling.LANCZOS, color="#181922")
+        else:
+            frame = ImageOps.colorize(Image.linear_gradient("L"), "#161821", "#2b2e39").resize((width, height))
+            draw = ImageDraw.Draw(frame)
+            cloud = "#f3f3f8"
+            x, y = width // 2, height // 2
+            scale = width / 268
+            def oval(offsets):
+                draw.ellipse(tuple(round((x if i % 2 == 0 else y) + value * scale)
+                                   for i, value in enumerate(offsets)), fill=cloud)
+            oval((-60, -16, -6, 37))
+            oval((-37, -48, 43, 33))
+            oval((15, -19, 66, 37))
+            draw.rectangle((x - round(34 * scale), y, x + round(40 * scale), y + round(37 * scale)), fill=cloud)
+        alpha = Image.new("L", (width, height))
+        ImageDraw.Draw(alpha).rounded_rectangle((0, 0, width - 1, height - 1), 12, fill=255)
+        frame.putalpha(alpha)
+        frame.save(tiles / f"{name}{suffix}.png", optimize=True)

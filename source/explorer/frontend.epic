@@ -19,14 +19,21 @@ AUDIO_RESTORE_ASYNC=0
 export AUDIO_RESTORE_ASYNC
 
 RUN_SOUR_PANEL() {
-    sour_panel=/mnt/mmc/MUOS/theme/mugar/explorer/game-panel.py
-    if [ -r "$sour_panel" ] && [ "$(GET_VAR config theme/active)" = mugar ] && ! IN_SAFE_MODE; then
+    sour_panel=/mnt/mmc/MUOS/theme/sourapple/explorer/game-panel.py
+    if [ -r "$sour_panel" ] && [ "$(GET_VAR config theme/active)" = sourapple ] && ! IN_SAFE_MODE; then
         python3 "$sour_panel" "$@"
     else
         shift
         "$@"
     fi
 }
+
+# Build the index while the native launcher presents Home instead of doing
+# first-run storage scans after the player presses Explore.
+if [ "$(GET_VAR config theme/active)" = sourapple ] && [ ! -s /run/waveos-rom-index.json ]; then
+    indexer=/mnt/mmc/MUOS/theme/sourapple/explorer/library.py
+    [ ! -r "$indexer" ] || nice -n 12 python3 "$indexer" </dev/null >/dev/null 2>&1 &
+fi
 
 RUN_CONTENT_LOADER() {
 	[ -s "$ROM_GO" ] || return 0
@@ -217,10 +224,10 @@ while :; do
 
 
 		mugar-explore | mugar-search | mugar-favourites | mugar-customize | mugar-sharky)
-			mugar_browser=/mnt/mmc/MUOS/theme/mugar/explorer/run.sh
+			mugar_browser=/mnt/mmc/MUOS/theme/sourapple/explorer/run.sh
 			[ ! -f "$SAFE_QUIT" ] || unlink "$SAFE_QUIT"
 			SAFE_WRITE "launcher" "$ACT_GO"
-			if [ "$(GET_VAR "config" "theme/active")" = mugar ] && [ -x "$mugar_browser" ]; then
+			if [ "$(GET_VAR "config" "theme/active")" = sourapple ] && [ -x "$mugar_browser" ]; then
 				case "$ACTION" in
 				mugar-customize|mugar-sharky) RUN_SOUR_PANEL "App" "$mugar_browser" "${ACTION#mugar-}" ;;
 				*) "$mugar_browser" "${ACTION#mugar-}" ;;
@@ -275,8 +282,8 @@ while :; do
 
 		credits) /opt/muos/frontend/mucredits ;;
 		terminal)
-			codex_tools=/mnt/mmc/MUOS/theme/mugar/explorer
-			if [ "$(GET_VAR "config" "theme/active")" = mugar ] && [ -x "$codex_tools/codex-shell.sh" ]; then
+			codex_tools=/mnt/mmc/MUOS/theme/sourapple/explorer
+			if [ "$(GET_VAR "config" "theme/active")" = sourapple ] && [ -x "$codex_tools/codex-shell.sh" ]; then
 				RUN_SOUR_PANEL "Mustard Terminal" /opt/muos/frontend/muxterm -s 15 --osk-layout "$codex_tools/codex-osk.conf" -- "$codex_tools/codex-shell.sh"
 			else
 				RUN_SOUR_PANEL "Mustard Terminal" /opt/muos/frontend/muxterm

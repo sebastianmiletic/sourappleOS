@@ -159,7 +159,7 @@ static void list_nav_next(const int steps) {
 
 #define HOME_DOUBLE_PRESS_MS 600
 
-static lv_obj_t *status_panel, *quick_backdrop;
+static lv_obj_t *status_panel;
 static lv_obj_t *quick_value[13];
 static lv_obj_t *quick_action_cards[5];
 static lv_obj_t *quick_sliders[2];
@@ -169,7 +169,8 @@ static int quick_tab;
 static char quick_text[13][96];
 static uint32_t quick_color[13];
 static int quick_selection;
-static pid_t quick_task;
+static pid_t quick_task, quick_network_task;
+static unsigned quick_network_counter;
 static lv_timer_t *status_timer;
 static lv_timer_t *home_tap_timer;
 static int home_event_fd = -1;
@@ -263,12 +264,23 @@ static uint32_t quick_load_color(long n) {
 }
 
 static void status_refresh(lv_timer_t *timer) {
+    if (quick_network_task > 0 && waitpid(quick_network_task, NULL, WNOHANG) != 0) quick_network_task = 0;
+    if (!quick_network_task && quick_network_counter++ % 4 == 0) {
+        char script[MAX_BUFFER_SIZE];
+        snprintf(script, sizeof(script), "%s/explorer/quick-status.sh", theme_base);
+        quick_network_task = fork();
+        if (!quick_network_task) {
+            unsetenv("LD_PRELOAD");
+            execl("/bin/sh", "sh", script, (char *) NULL);
+            _exit(127);
+        }
+    }
     if (quick_task > 0 && waitpid(quick_task, NULL, WNOHANG) != 0) quick_task = 0;
-    char wifi[32] = "", bt[32] = "", ram[32] = "—", music[96] = "No tracks", gpu[36] = "—";
-    status_read("/sys/class/net/wlan0/operstate", wifi, sizeof(wifi));
-    status_read("/run/muos/bluetooth_state", bt, sizeof(bt));
+    char wifi[96] = "", bt[96] = "", ram[32] = "—", music[96] = "No tracks", gpu[36] = "—";
+    status_read("/run/sourapple-quick/wifi", wifi, sizeof(wifi));
+    status_read("/run/sourapple-quick/bluetooth", bt, sizeof(bt));
     status_read("/run/waveos-now-playing", music, sizeof(music));
-    const int online = !strcmp(wifi, "up"), bluetooth = !strcmp(bt, "ready");
+    const int online = wifi[0] != 0;
     const long battery = status_number("/sys/class/power_supply/axp2202-battery/capacity");
     const long cpu = status_cpu(), gpu_hz = status_number("/sys/class/devfreq/gpu/cur_freq");
     const long gpu_load = status_number("/sys/class/devfreq/gpu/load");
@@ -281,8 +293,8 @@ static void status_refresh(lv_timer_t *timer) {
     const int low_power = file_exist("/run/waveos-power-cap");
     const uint32_t silver = 0xdce0eb;
     char state[64];
-    quick_value_set(0, online ? "Connected" : "Offline", online ? 0xa5d4c1 : 0x959bad);
-    quick_value_set(1, bluetooth ? "Ready" : "Off", bluetooth ? 0xa8b6dd : 0x959bad);
+    quick_value_set(0, online ? wifi : "Offline", online ? 0xa5d4c1 : 0x959bad);
+    quick_value_set(1, bt, 0xa8b6dd);
     quick_numeric(2, battery, "%", battery <= 20 ? 0xff9a9f : silver);
     if (temp >= 0) snprintf(state, sizeof(state), "%ld °C", temp);
     else snprintf(state, sizeof(state), "—");
@@ -299,11 +311,11 @@ static void status_refresh(lv_timer_t *timer) {
     quick_numeric(9, volume, "%", silver);
     quick_numeric(10, brightness, "%", silver);
     quick_value_set(12, online ? "Choose network" : "Offline", silver);
-    const long fractions[] = {online * 100, bluetooth * 100, battery, cpu,
+    const long fractions[] = {0, 0, battery, cpu,
                              gpu_load >= 0 && gpu_load <= 100 ? gpu_load : gpu_temp,
                              memory, timer ? status_frames * 100L / 60L : -1};
     for (size_t i = 0; i < A_SIZE(fractions); ++i)
-        lv_bar_set_value(quick_gauges[i], fractions[i] < 0 ? 0 : (int) fractions[i], LV_ANIM_OFF);
+        if (quick_gauges[i]) lv_bar_set_value(quick_gauges[i], fractions[i] < 0 ? 0 : (int) fractions[i], LV_ANIM_OFF);
     lv_bar_set_value(quick_sliders[0], volume < 0 ? 0 : (int) volume, LV_ANIM_OFF);
     lv_bar_set_value(quick_sliders[1], brightness < 0 ? 0 : (int) brightness, LV_ANIM_OFF);
     const char *clock = get_datetime();
@@ -320,8 +332,6 @@ static void status_close(void) {
     status_timer = NULL;
     lv_obj_del(status_panel);
     status_panel = NULL;
-    if (quick_backdrop) lv_obj_del(quick_backdrop);
-    quick_backdrop = NULL;
 }
 
 static void status_slide(void *panel, const int32_t offset) {
@@ -329,7 +339,7 @@ static void status_slide(void *panel, const int32_t offset) {
 }
 
 static void quick_select(int delta) {
-    if (quick_tab == 0) return;
+    if (quick_tab != 0) return;
     quick_selection = (quick_selection + delta + 4) % 4;
     for (int i = 0; i < 4; ++i) {
         const int active = i == quick_selection;
@@ -352,21 +362,24 @@ static void quick_switch(void) {
 
 static void quick_apply(int delta) {
     const char *action = NULL;
-    if (quick_tab == 0) action = delta < 0 ? "previous" : delta > 0 ? "next" : "music";
-    else if (quick_selection == 0) action = delta < 0 ? "volume-down" : delta > 0 ? "volume-up" : "mute";
-    else if (quick_selection == 1 && delta) action = delta < 0 ? "brightness-down" : "brightness-up";
-    else if (quick_selection == 2 && delta == 0) action = "power";
-    else if (quick_selection == 3 && delta == 0) {
-        status_close();
-        load_mux("net_profile");
-        mux_input_stop();
+    if (quick_tab == 1) {
+        if (delta == 0) {
+            status_close();
+            load_mux("net_profile");
+            mux_input_stop();
+        }
         return;
     }
+    if (quick_selection == 0) action = delta < 0 ? "volume-down" : delta > 0 ? "volume-up" : "mute";
+    else if (quick_selection == 1 && delta) action = delta < 0 ? "brightness-down" : "brightness-up";
+    else if (quick_selection == 2 && delta == 0) action = "power";
+    else if (quick_selection == 3) action = delta < 0 ? "previous" : delta > 0 ? "next" : "music";
     if (!action || quick_task > 0) return;
     char path[MAX_BUFFER_SIZE];
     snprintf(path, sizeof(path), "%s/explorer/wave-controls.sh", theme_base);
     quick_task = fork();
     if (!quick_task) {
+        unsetenv("LD_PRELOAD");
         execl("/bin/sh", "sh", path, action, (char *) NULL);
         _exit(127);
     }
@@ -429,18 +442,14 @@ static void quick_focus_style(lv_obj_t *obj) {
 
 static void status_open(void) {
     static const char *const icons[] = {"wifi", "bluetooth", "battery", "cpu", "gpu", "ram", "fps"};
-    static const int rows[] = {105, 144, 183, 232, 271, 310, 66};
-    static const char *const settings[] = {"Volume", "Brightness", "Low power", "Wi-Fi network"};
-    static const char *const icons_settings[] = {"volume", "brightness", "power", "wifi"};
-    static const int setting_values[] = {9, 10, 8, 12};
+    static const int rows[] = {65, 94, 126, 155, 184, 213, 242};
+    static const char *const settings[] = {"Volume", "Brightness", "Low power"};
+    static const char *const icons_settings[] = {"volume", "brightness", "power"};
+    static const int setting_values[] = {9, 10, 8};
     memset(quick_value, 0, sizeof(quick_value));
+    memset(quick_gauges, 0, sizeof(quick_gauges));
     memset(quick_text, 0, sizeof(quick_text));
     memset(quick_color, 0, sizeof(quick_color));
-    char scene[MAX_BUFFER_SIZE];
-    snprintf(scene, sizeof(scene), "M:%s/home-slide/wallpapers/wall-Image-Moonrise.png", theme_base);
-    quick_backdrop = lv_img_create(ui_screen);
-    lv_img_set_src(quick_backdrop, scene);
-    lv_obj_set_pos(quick_backdrop, 0, 0);
     status_panel = quick_box(ui_screen, 0, 0, QUICK_WIDTH, 480);
     lv_obj_set_style_bg_color(status_panel, lv_color_hex(0x11141d), 0);
     lv_obj_set_style_bg_opa(status_panel, LV_OPA_COVER, 0);
@@ -463,31 +472,39 @@ static void status_open(void) {
     for (int i = 0; i < 7; ++i) {
         quick_icon(quick_pages[0], 22, rows[i], icons[i], 192);
         if (i >= 3 && i <= 5) quick_label(quick_pages[0], 55, rows[i] + 3, i == 3 ? "CPU" : i == 4 ? "GPU" : "RAM");
-        quick_value[i] = quick_label(quick_pages[0], i >= 3 && i <= 5 ? 107 : 55, rows[i] + 3, "—");
-        quick_gauges[i] = quick_bar(quick_pages[0], 178, rows[i] + 11, 177);
-    }
-    quick_rule(quick_pages[0], 219);
-    quick_rule(quick_pages[0], 346);
-    quick_icon(quick_pages[0], 27, 368, "music", 256);
-    quick_track = quick_label(quick_pages[0], 75, 363, "No tracks");
-    lv_obj_set_width(quick_track, 275);
-    lv_label_set_long_mode(quick_track, LV_LABEL_LONG_DOT);
-    quick_label(quick_pages[0], 75, 391, "Previous      Play/Pause      Next");
-    for (int i = 0; i < 4; ++i) {
-        lv_obj_t *row = quick_action_cards[i] = quick_box(quick_pages[1], 15, 72 + i * 62, 342, 49);
-        quick_focus_style(row);
-        quick_icon(row, 11, 13, icons_settings[i], 192);
-        quick_label(row, 46, 15, settings[i]);
-        quick_value[setting_values[i]] = quick_label(row, 203, 15, "—");
-        if (i < 2) {
-            lv_obj_set_pos(quick_value[setting_values[i]], 283, 15);
-            quick_sliders[i] = quick_bar(row, 164, 21, 105);
+        quick_value[i] = quick_label(quick_pages[0], i >= 3 && i <= 5 ? 107 : 55, rows[i] + 3, i == 1 ? "" : "—");
+        if (i > 1) quick_gauges[i] = quick_bar(quick_pages[0], 181, rows[i] + 11, 170);
+        else {
+            lv_obj_set_width(quick_value[i], 290);
+            lv_label_set_long_mode(quick_value[i], LV_LABEL_LONG_DOT);
         }
     }
+    quick_rule(quick_pages[0], 269);
+    for (int i = 0; i < 3; ++i) {
+        lv_obj_t *row = quick_action_cards[i] = quick_box(quick_pages[0], 15, 272 + i * 28, 342, 27);
+        quick_focus_style(row);
+        quick_icon(row, 7, 3, icons_settings[i], 168);
+        quick_label(row, 39, 4, settings[i]);
+        quick_value[setting_values[i]] = quick_label(row, 286, 4, "—");
+        if (i < 2) quick_sliders[i] = quick_bar(row, 162, 10, 105);
+    }
+    lv_obj_t *music_row = quick_action_cards[3] = quick_box(quick_pages[0], 15, 360, 342, 67);
+    quick_focus_style(music_row);
+    quick_icon(music_row, 8, 9, "music", 256);
+    quick_track = quick_label(music_row, 52, 7, "No tracks");
+    lv_obj_set_width(quick_track, 155);
+    lv_label_set_long_mode(quick_track, LV_LABEL_LONG_DOT);
+    quick_icon(music_row, 211, 6, "previous", 170);
+    quick_icon(music_row, 251, 6, "play", 170);
+    quick_icon(music_row, 291, 6, "next", 170);
+    quick_bar(music_row, 53, 44, 268);
+    quick_label(quick_pages[1], 52, 78, "Choose Wi-Fi network");
+    quick_icon(quick_pages[1], 20, 75, "wifi", 192);
     quick_selection = 0;
     quick_tab = 1;
     quick_switch();
     cpu_prev_total = 0;
+    quick_network_counter = 0;
     status_refresh(NULL);
     status_timer = lv_timer_create(status_refresh, 1000, NULL);
     if (!config.visual.reduce_motion) {
@@ -541,7 +558,7 @@ static void handle_a(void) {
     if (current_item_index == tile_fishy) browser_action = "mugar-sharky";
     if (current_item_index == tile_chlamydia) return;
     if (current_item_index == tile_favourites) browser_action = "mugar-favourites";
-    if (browser_action && file_exist("/mnt/mmc/MUOS/theme/mugar/explorer/run.sh")
+    if (browser_action && file_exist("/mnt/mmc/MUOS/theme/sourapple/explorer/run.sh")
         && strcmp(passcode.code.setting, "000000") == 0) {
         play_sound(snd_confirm);
         load_mux(browser_action);
@@ -802,6 +819,7 @@ static int home_card_focused[A_SIZE(home_cards)];
 static lv_img_dsc_t home_images[A_SIZE(home_cards)][2];
 static SDL_Surface *home_surfaces[A_SIZE(home_cards)][2];
 static lv_obj_t *home_wallpaper;
+static lv_obj_t *home_ribbon;
 static lv_obj_t *home_bar_top;
 static lv_obj_t *home_bar_bottom;
 extern SDL_Surface *IMG_Load(const char *path);
@@ -1182,6 +1200,30 @@ static void home_slide(int from, int to) {
     lv_anim_start(&slide);
 }
 
+static void home_wave_move(void *ribbon, int32_t offset) {
+    lv_obj_set_x(ribbon, offset);
+}
+
+static void home_wave_set(void) {
+    if (strncmp(home_wall, "wall-Live-", 10) != 0) return;
+    char path[MAX_BUFFER_SIZE];
+    snprintf(path, sizeof(path), "M:%s/home-slide/live/%s", theme_base, home_wall + 10);
+    home_ribbon = lv_img_create(ui_pnl_wall);
+    lv_img_set_src(home_ribbon, path);
+    lv_obj_set_pos(home_ribbon, -64, 160);
+    if (config.visual.reduce_motion) return;
+    lv_anim_t pan;
+    lv_anim_init(&pan);
+    lv_anim_set_var(&pan, home_ribbon);
+    lv_anim_set_values(&pan, -112, -12);
+    lv_anim_set_exec_cb(&pan, home_wave_move);
+    lv_anim_set_time(&pan, 6800);
+    lv_anim_set_playback_time(&pan, 6800);
+    lv_anim_set_repeat_count(&pan, LV_ANIM_REPEAT_INFINITE);
+    lv_anim_set_path_cb(&pan, lv_anim_path_ease_in_out);
+    lv_anim_start(&pan);
+}
+
 static void home_wallpaper_set(void) {
     char path[MAX_BUFFER_SIZE];
     if (home_wall[0]) {
@@ -1197,6 +1239,7 @@ static void home_wallpaper_set(void) {
         lv_obj_set_style_bg_opa(home_wallpaper, LV_OPA_COVER, 0);
     }
     lv_obj_align(home_wallpaper, LV_ALIGN_CENTER, 0, 0);
+    home_wave_set();
     if (!home_header_custom) {
         home_bar_top = lv_img_create(ui_pnl_wall);
         snprintf(path, sizeof(path), "M:%s/home-slide/chrome/top.png", theme_base);
@@ -1273,8 +1316,7 @@ static void handle_down(void) {
     }
     if (mugar_top_row()) {
         set_nav_input_dir(nav_dir_down);
-        const int tile = current_item_index >= tile_balatro ? tile_apps : current_item_index;
-        mugar_focus(tile + tile_info);
+        mugar_focus(tile_info);
     }
 }
 
@@ -1322,7 +1364,7 @@ static void init_elements(void) {
 }
 
 int muxlaunch_main(void) {
-    if (strcmp(config.theme.active, "mugar") != 0 || kiosk.enable || config.boot.factory_reset
+    if (strcmp(config.theme.active, "sourapple") != 0 || kiosk.enable || config.boot.factory_reset
         || strcmp(passcode.code.launch, "000000") != 0 || file_exist(RUN_PATH "safe_mode")) {
         int (*original)(void) = (int (*)(void)) dlsym(RTLD_NEXT, "muxlaunch_main");
         return original();
@@ -1478,7 +1520,8 @@ int muxlaunch_main(void) {
         home_font_data = NULL;
     }
     home_brand_icon = NULL;
-    home_wallpaper = home_bar_top = home_bar_bottom = NULL;
+    if (home_ribbon) lv_anim_del(home_ribbon, home_wave_move);
+    home_wallpaper = home_ribbon = home_bar_top = home_bar_bottom = NULL;
     if (item_count > 0) free_items(&items, &item_count);
 
     return 0;

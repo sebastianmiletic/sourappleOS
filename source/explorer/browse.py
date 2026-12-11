@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 import display as gfx
+from importlib import import_module
 from customize import Customize
 from sharky import Sharky
 from library import ASSETS, MEDIA, ROOT, Favourites, applications, clean, consoles, display_title, stem, stock_art
@@ -29,7 +30,7 @@ class Browser:
     def __init__(self, screen, mode):
         self.screen = screen
         self.consoles = consoles()
-        self.apps = applications()
+        self.apps = None
         self.system = self.item = self.key_row = self.key_col = 0
         self.mode = mode
         self.query = ""
@@ -46,7 +47,7 @@ class Browser:
             self.notes = json.loads((ROOT / "game-notes.json").read_text())
         except (OSError, ValueError):
             self.notes = {}
-        self.game_rows = []
+        self.game_rows = {}
         self.request = None
         self.art_lookup = {}
         self.note_cache = {}
@@ -54,16 +55,16 @@ class Browser:
         self.status = False
         self.status_selection = 0
         self.status_task = None
-        self.status_data = {}
+        self.status_data = 0
         self.previous_cpu = gfx.cpu_sample()
         self.next_refresh = 0
         self.frames = 0
         for _, name, _, catalogue, games in self.consoles:
-            self.game_rows.append([(display_title(path), name, path) for path in games])
             for path in games:
                 self.lookup[path] = (name, catalogue)
         self.update_favourites()
-        self.filter()
+        if self.keyboard:
+            self.filter()
 
     def update_favourites(self):
         self.favourite_rows = [(display_title(path) if path in self.lookup else title, name, path)
@@ -82,6 +83,8 @@ class Browser:
         self.update_favourites()
 
     def filter(self):
+        if self.apps is None:
+            self.apps = applications()
         tokens = [clean(word) for word in self.query.split() if clean(word)]
         self.item = 0
         if not tokens:
@@ -283,6 +286,9 @@ class Browser:
             return self.results
         if self.mode == "favourites":
             return self.favourite_rows
+        if self.system not in self.game_rows:
+            _, name, _, _, games = self.consoles[self.system]
+            self.game_rows[self.system] = [(display_title(path), name, path) for path in games]
         return self.game_rows[self.system]
 
     def draw_search(self):
@@ -309,60 +315,16 @@ class Browser:
         d.text("A  Type    X  Erase    Start  Results    Y  Close", 22, 446, 15, MUTED)
 
     def draw_status(self):
-        d = self.screen
         now = time.monotonic()
         if now >= self.next_refresh:
             total, idle = gfx.cpu_sample()
             before, prev_idle = self.previous_cpu
-            elapsed = max(1, total - before)
-            cpu = max(0, min(100, 100 - (idle - prev_idle) * 100 // elapsed))
+            self.status_data = max(0, min(100, 100 - (idle - prev_idle) * 100 // max(1, total - before)))
             self.previous_cpu = total, idle
-            gpu = gfx.read("/sys/class/devfreq/gpu/load")
-            frequency = gfx.read("/sys/class/devfreq/gpu/cur_freq")
-            gpu_value = f"{gpu}%" if gpu.isdecimal() else f"{int(frequency)//1_000_000} MHz" if frequency.isdecimal() else "—"
-            used, capacity = gfx.memory()
-            temperatures = gfx.temperatures()
-            battery = gfx.battery()
-            low = Path("/run/waveos-power-cap").is_file()
-            volume = gfx.read("/opt/muos/config/settings/general/volume")
-            self.status_data = [
-                ("Wi-Fi", "wifi", "Connected" if gfx.network() else "Offline"),
-                ("Bluetooth", "bluetooth", "On" if gfx.bluetooth() else "Off"),
-                ("Battery", "battery", f"{battery}%" if battery is not None else "—"),
-                ("CPU", "cpu", f"{cpu}%"), ("GPU", "gpu", gpu_value),
-                ("RAM", "ram", f"{used*100//max(1, capacity)}%"),
-                ("UI FPS", "fps", str(self.frames)),
-                ("CPU / GPU", "temp", f"{temperatures.get('cpu_thermal_zone','—')} / {temperatures.get('gpu_thermal_zone','—')}"),
-                ("Low power", "power", "On · 1.01 GHz" if low else "Off"),
-                ("Volume", "volume", f"{volume}%" if volume else "—"),
-                ("Music", "music", gfx.read("/run/waveos-now-playing", "No tracks")),
-            ]
-            self.frames = 0
             self.next_refresh = now + 1
-        d.box(288, 0, 352, 480, (20, 32, 43))
-        d.text("Quick controls", 303, 15, 20)
-        for index, (name, icon, value) in enumerate(self.status_data):
-            action = index >= 8
-            x = 300 if action else 300 + index % 2 * 165
-            y = 280 + (index - 8) * 42 if action else 48 + index // 2 * 55
-            active = action and index - 8 == self.status_selection
-            d.box(x, y, 325 if action else 159, 36 if action else 50, (48, 70, 90) if active else (32, 43, 56))
-            self.image(ROOT.parent / "quick-icons" / f"{icon}.png", x+5, y+(2 if action else 8), 32, 32)
-            d.text(name, x+42, y+5, 15, MUTED)
-            tint = (121, 225, 186)
-            if index in (3, 4, 5) and value.endswith("%"):
-                load = int(value[:-1])
-                if load >= 85:
-                    tint = (255, 136, 142)
-                elif load >= 65:
-                    tint = (255, 207, 128)
-            if value in ("Off", "Offline", "No tracks"):
-                tint = MUTED
-            if action:
-                d.text(value, x+315, y+7, 15, tint, align="right", max_width=159)
-            else:
-                d.text(value, x+42, y+25, 15, tint, max_width=114)
-        d.text("D-pad Adjust    A Toggle    B Close", 304, 443, 15, MUTED)
+            if self.status_task is None or self.status_task.poll() is not None:
+                self.status_task = subprocess.Popen(["/bin/sh", str(ROOT / "quick-status.sh")])
+        import_module("game-panel").draw_panel(self.screen, 0, self.status_selection, self.status_data, "Explore")
 
     def draw(self):
         d = self.screen
@@ -393,6 +355,7 @@ class Browser:
         if key == "home":
             if self.home_deadline is not None:
                 self.status = not self.status
+                self.next_refresh = 0
                 self.home_deadline = None
             else:
                 self.home_deadline = time.monotonic() + HOME_DOUBLE_PRESS
@@ -402,16 +365,9 @@ class Browser:
             if key == "back":
                 self.status = False
             elif key in ("up", "down"):
-                self.status_selection = (self.status_selection + (-1 if key == "up" else 1)) % 3
+                self.status_selection = (self.status_selection + (-1 if key == "up" else 1)) % 4
             elif key in ("left", "right", "select"):
-                actions = ({
-                    "select": "power",
-                }, {
-                    "left": "volume-down", "right": "volume-up", "select": "mute",
-                }, {
-                    "left": "previous", "right": "next", "select": "music",
-                })
-                command = actions[self.status_selection].get(key)
+                command = import_module("game-panel").CONTROLS[self.status_selection][1].get(key)
                 if command and (self.status_task is None or self.status_task.poll() is not None):
                     self.status_task = subprocess.Popen(["/bin/sh", str(ROOT / "wave-controls.sh"), command])
                     self.next_refresh = 0
@@ -553,11 +509,6 @@ def main():
     screen = gfx.Display()
     mode = sys.argv[1] if len(sys.argv) > 1 else "explore"
     customization = mode in ("customize", "sharky")
-    if not customization:
-        screen.box(0, 0, 640, 480, (20, 32, 43))
-        screen.text("Explore", 23, 21, 26)
-        screen.text("Loading library…", 23, 69, 15, MUTED)
-        gfx.present(screen.renderer)
     app = Sharky(screen) if mode == "sharky" else Customize(screen) if customization else Browser(screen, mode)
     controls = {0: "select", 1: "back", 2: "edit", 3: "erase", 4: "native", 5: "home", 6: "start",
                 11: "up", 12: "down", 13: "left", 14: "right"}
@@ -602,7 +553,7 @@ def main():
                         if not running:
                             break
             if dirty or (customization and app.animating() and time.monotonic() >= next_frame) or (not customization and (
-                app.status or (app.feedback and time.monotonic() >= app.feedback_until)
+                (app.status and time.monotonic() >= app.next_refresh) or (app.feedback and time.monotonic() >= app.feedback_until)
                 or (app.transition_started and time.monotonic() - app.transition_started <= .2)
             )):
                 app.draw()

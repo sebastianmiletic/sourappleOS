@@ -7,7 +7,7 @@ for _, name in ipairs({'draw','update','gamepadpressed','joystickpressed','keypr
 end
 local active, tab, index, lastHome, firstTap = false, 'quick', 1, -10, -10
 local saves = '/mnt/mmc/ports/balatro/saves/'
-local helper = '/mnt/mmc/MUOS/theme/mugar/explorer/balatro/mods.py'
+local helper = '/mnt/mmc/MUOS/theme/sourapple/explorer/balatro/mods.py'
 local localMods, notice, task = {}, '', nil
 local restartPending = false
 local choices = {'Resume', 'Balatro options', 'Mods', 'Quit game'}
@@ -50,7 +50,7 @@ local function quickAction(direction, row)
         local code='os.execute((...))'
         local file=love.filesystem.newFileData(code, 'wave-control.lua')
         local worker=love.thread.newThread(file)
-        worker:start('/bin/sh /mnt/mmc/MUOS/theme/mugar/explorer/wave-controls.sh '..command)
+        worker:start('/bin/sh /mnt/mmc/MUOS/theme/sourapple/explorer/wave-controls.sh '..command)
         _G.waveos_control_worker=worker
     end
 end
@@ -193,7 +193,7 @@ local function bar(x, y, value, width)
 end
 local icons = {}
 local function icon(name, x, y)
-    local path = '/mnt/mmc/MUOS/theme/mugar/quick-icons/'..name..'.png'
+    local path = '/mnt/mmc/MUOS/theme/sourapple/quick-icons/'..name..'.png'
     if icons[name] == nil then
         local file = io.open(path,'rb')
         if file then

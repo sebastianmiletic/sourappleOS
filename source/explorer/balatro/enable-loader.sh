@@ -15,7 +15,7 @@ old=p.read_text()
 marker="# WaveOS optional Lovely loader"
 replacement=r"""  # WaveOS optional Lovely loader
   MOD_DIR="$GAMEDIR/saves/love/Balatro_pm/Mods"
-  WAVE_HELPER=/mnt/mmc/MUOS/theme/mugar/explorer/balatro
+  WAVE_HELPER=/mnt/mmc/MUOS/theme/sourapple/explorer/balatro
   if [ "$LAUNCH_GAME" = Balatro_pm ] && [ -r "$WAVE_HELPER/install-menu.py" ]; then
     python3 "$WAVE_HELPER/install-menu.py" || echo "Could not apply the WaveOS menu."
   fi
