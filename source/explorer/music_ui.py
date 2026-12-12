@@ -18,6 +18,7 @@ INK = (14, 20, 14)
 ICONS = Path(__file__).resolve().parent.parent / "quick-icons"
 KEYS = ("1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm .'")
 TABS = ("Home", "Download", "Library")
+FILTERS = ("All sources", "MP3Juices", "Openverse", "Apple previews")
 
 
 class Music:
@@ -27,6 +28,7 @@ class Music:
         self.query = self.text = self.message = ""
         self.keyboard = None
         self.results = []
+        self.source_filter = 0
         self.local_results = []
         self.playlist = None
         self.pending_track = None
@@ -81,8 +83,10 @@ class Music:
                     ("Browse library", "Open your songs and playlists", "library")]
         if self.tab == 1:
             return [("Search music", self.query or "Songs, artists and saved files", "search"),
-                    *((path.stem.split(" [")[0], "On this device", path) for path in self.local_results),
-                    *((track["title"], self.track_detail(track), track) for track in self.results)]
+                    *((path.stem.split(" [")[0], "On this device", path)
+                      for path in self.local_results if self.source_filter == 0),
+                    *((track["title"], self.track_detail(track), track) for track in self.results if
+                      self.source_filter in (0, self.track_source(track)))]
         lists = store.playlists()
         tracks = self.queue_files
         if self.playlist:
@@ -115,7 +119,16 @@ class Music:
                 return path
         return None
 
+    @staticmethod
+    def track_source(track):
+        if track.get("source") == "mp3juices":
+            return 1
+        return 3 if track.get("store_id") else 2
+
     def track_detail(self, track):
+        if self.track_source(track) == 1:
+            duration = track.get("duration")
+            return f"MP3Juices  ·  {duration}" if duration else "MP3Juices"
         artist = track.get("creator") or "Unknown artist"
         if track.get("store_id"):
             return f"{artist}  ·  Apple preview"
@@ -174,6 +187,10 @@ class Music:
                 self.playlist, self.index = None, 0
             else:
                 return False
+            return True
+        if key == "erase" and self.tab == 1:
+            self.source_filter = (self.source_filter + 1) % len(FILTERS)
+            self.index = 0
             return True
         rows = self.rows()
         if not rows:
@@ -260,7 +277,7 @@ class Music:
             if self.pick_playlist or self.playlist:
                 label = "Add to playlist" if self.pick_playlist else self.playlist
             elif self.tab == 1:
-                label = f"{len(self.results) + len(self.local_results)} results" if self.query else "Find a song"
+                label = f"{FILTERS[self.source_filter]}  ·  {len(rows) - 1} results" if self.query else FILTERS[self.source_filter]
             else:
                 label = "On this device"
             d.text(label, 24, 113, 17, MUTED, max_width=510)
@@ -277,13 +294,15 @@ class Music:
                 d.text(title, 35, y + 2, 17, TEXT, max_width=479)
                 d.text(detail, 35, y + 21, 14, MUTED, max_width=479)
                 if isinstance(value, dict):
-                    action = "Preview" if value.get("store_id") else "Save"
+                    action = "Preview" if value.get("store_id") else "Download"
                 else:
                     action = "Play" if isinstance(value, Path) else "Open"
                 if focused:
                     d.text(action, 603, y + 10, 15, ACCENT, align="right")
             if self.tab == 1 and not self.results and not self.query:
                 d.text("Search by song title or artist.", 26, 205, 17, MUTED)
+            elif self.tab == 1 and len(rows) == 1 and not self.message:
+                d.text("No tracks from this source.", 26, 205, 17, MUTED)
             elif not rows:
                 d.text("No songs in this playlist yet.", 26, 159, 18, MUTED)
                 d.text("Press X on any saved song to add it.", 26, 187, 15, MUTED)
@@ -302,7 +321,9 @@ class Music:
         d.text(detail, 76, 406, 14, MUTED, max_width=460)
         d.image(ICONS / ("pause.png" if active and not active.get("paused") else "play.png"), 575, 390, 27, 27)
         hint = "A Select     Start Play / Pause     B Back"
-        if self.tab in (1, 2) and not self.pick_playlist:
+        if self.tab == 1:
+            hint = "A Open     Y Source     X Add preview     B Back"
+        elif self.tab == 2 and not self.pick_playlist:
             hint = "A Open     X Add to playlist     Start Play / Pause     B Back"
         d.text(hint, 24, 453, 14, MUTED)
 

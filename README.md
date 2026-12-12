@@ -34,7 +34,7 @@ python3 /mnt/mmc/MUOS/theme/sourapple/explorer/balatro/install-menu.py
 - Wave Terminal is listed under Applications and includes an OpenSSH client. `wave connect user@host` opens an SSH session. The future VM connection can also use a `wave-vm` alias in `/mnt/mmc/MUOS/development/wave-terminal/ssh.conf`.
 
 - On Applications, press X on an app to pin it to Home. In Favourites, press Start on a game. To remove an optional tile, select it in Customize and press X.
-- SourApple Music searches locally saved files, Openverse downloads and Apple’s music catalog. Press A to play a local song, download a licensed track, or stream a catalog preview. Press X on a local song or catalog entry to add it to a playlist. Files copied to the SD card’s MUSIC folder play offline. Start plays or pauses. L1 and R1 switch tabs.
+- SourApple Music searches locally saved files, MP3Juices, Openverse and Apple’s music catalog. In Download, press Y to filter results by source. Press A to play a local song, download through MP3Juices or Openverse, or stream an Apple preview. Press X on a local song or catalog entry to add it to a playlist. Files copied to the SD card’s MUSIC folder play offline. Start plays or pauses. L1 and R1 switch tabs.
 - Press both volume buttons together to save a screenshot. Open Photos to browse captures on the SD card.
 
 ## Sources

@@ -118,12 +118,69 @@ def store_music(query=None, store_id=None):
     return results
 
 
+VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}\Z")
+MP3_SITE = "https://v18.mp3juices.click"
+MP3_FRAME = "https://ac.insvid.com"
+
+
+def mp3_json(url, origin, referer, payload=None):
+    command = ["curl", "-fsS", "--proto", "=https", "--max-time", "12",
+               "--max-filesize", "2097152", "-H", "Origin: " + origin, "-e", referer, url]
+    if payload is not None:
+        command.extend(["-H", "Content-Type: application/json", "-d", json.dumps(payload)])
+    try:
+        reply = subprocess.run(command, check=True, capture_output=True, timeout=14)
+        result = json.loads(reply.stdout)
+        if not isinstance(result, dict):
+            raise ValueError("Expected a JSON object")
+        return result
+    except (subprocess.SubprocessError, OSError, ValueError) as error:
+        raise OSError("MP3Juices did not respond. Try again in a moment.") from error
+
+
+def mp3_search(query):
+    endpoint = "https://test.insvid.com/search/?" + urlencode({"q": query})
+    response = mp3_json(endpoint, MP3_SITE, MP3_SITE + "/convert")
+    tracks = []
+    items = response.get("items")
+    if not isinstance(items, list):
+        return tracks
+    for row in items:
+        if not isinstance(row, dict):
+            continue
+        identifier = row.get("id", "")
+        title = row.get("title")
+        if isinstance(identifier, str) and VIDEO_ID.fullmatch(identifier) and isinstance(title, str) and title.strip():
+            tracks.append({"title": title.strip(), "video_id": identifier, "duration": row.get("duration", ""),
+                           "source": "mp3juices"})
+    return tracks
+
+
+def convert_mp3(track):
+    identifier = track.get("video_id", "")
+    if not isinstance(identifier, str) or not VIDEO_ID.fullmatch(identifier):
+        raise ValueError("Invalid MP3Juices video.")
+    payload = {"id": identifier, "fileType": "mp3"}
+    deadline = time.monotonic() + 65
+    while time.monotonic() < deadline:
+        result = mp3_json(MP3_FRAME + "/converter", MP3_FRAME, MP3_FRAME + "/button", payload)
+        if result.get("status") == "ok":
+            url = urlparse(result.get("link") or "")
+            if url.scheme == "https" and (url.hostname or "").endswith(".123tokyo.xyz"):
+                return url.geturl()
+            raise ValueError("MP3Juices returned an unrecognized download address.")
+        if result.get("status") == "fail" and result.get("error") != "Retry" and result.get("msg") != "Retry again":
+            raise ValueError("MP3Juices could not convert this track.")
+        time.sleep(3)
+    raise OSError("The MP3Juices conversion did not finish. Try again later.")
+
+
 def search(query):
     errors = []
     sources = []
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        for task in (pool.submit(store_music, query), pool.submit(open_music, query),
-                     pool.submit(open_music, query, "jamendo")):
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for task in (pool.submit(mp3_search, query), pool.submit(store_music, query),
+                     pool.submit(open_music, query), pool.submit(open_music, query, "jamendo")):
             try:
                 sources.append(task.result())
             except (OSError, ValueError) as error:
@@ -131,9 +188,9 @@ def search(query):
                 sources.append([])
     if len(errors) == len(sources):
         raise OSError("Music search is unavailable. Check Wi-Fi and try again.")
-    catalog, downloadable, jamendo = sources
+    mp3, catalog, downloadable, jamendo = sources
     licensed = {track["url"]: track for track in [*jamendo, *downloadable]}
-    return [*catalog[:8], *licensed.values(), *catalog[8:]]
+    return [*mp3, *licensed.values(), *catalog]
 
 
 def preview(track):
@@ -147,20 +204,28 @@ def preview(track):
 
 
 def download(track, progress):
-    if not track.get("license_url"):
-        raise ValueError("This source offers a preview only.")
-    original = track["url"]
-    extension = "." + track["filetype"].lower()
+    via_mp3 = track.get("source") == "mp3juices"
+    if via_mp3:
+        original = convert_mp3(track)
+        extension = ".mp3"
+        identity = "https://www.youtube.com/watch?v=" + track["video_id"]
+    else:
+        if not track.get("license_url"):
+            raise ValueError("This source offers a preview only.")
+        original = identity = track["url"]
+        extension = "." + track["filetype"].lower()
     if extension not in FORMATS:
         raise ValueError("Unsupported audio format.")
     name = re.sub(r"[\\/:*?\"<>|\x00-\x1f]+", " ", track["title"]).strip()[:75] or "Track"
-    key = hashlib.sha256(original.encode()).hexdigest()[:12]
+    key = hashlib.sha256(identity.encode()).hexdigest()[:12]
     path = DOWNLOADS / f"{name} [{key}]{extension}"
     DOWNLOADS.mkdir(parents=True, exist_ok=True)
     temp = path.with_suffix(".download")
     try:
         with fetch(original) as response, temp.open("wb") as output:
-            if urlparse(response.geturl()).scheme != "https" or response.headers.get_content_type().startswith("text/"):
+            final = urlparse(response.geturl())
+            if (final.scheme != "https" or response.headers.get_content_type().startswith("text/")
+                    or via_mp3 and not (final.hostname or "").endswith(".123tokyo.xyz")):
                 raise ValueError("The source did not return an audio file.")
             length = int(response.headers.get("Content-Length") or 0)
             total = 0
@@ -180,7 +245,8 @@ def download(track, progress):
         temp.replace(path)
         write_json(SETTINGS / (key + ".json"), {
             "file": str(path.relative_to(ROOT)), "title": track["title"], "artist": track.get("creator"),
-            "source": track.get("foreign_landing_url"), "license": track["license_url"],
+            "source": identity if via_mp3 else track.get("foreign_landing_url"),
+            "license": track.get("license_url"),
         })
         return path
     finally:
