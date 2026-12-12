@@ -188,14 +188,14 @@ static void list_nav_next(const int steps) {
 
 static lv_obj_t *status_panel;
 static lv_obj_t *quick_value[13];
-static lv_obj_t *quick_action_cards[5];
+static lv_obj_t *quick_action_cards[5], *quick_music_buttons[3];
 static lv_obj_t *quick_sliders[2];
 static lv_obj_t *quick_gauges[8];
 static lv_obj_t *quick_page, *quick_clock, *quick_battery, *quick_track;
 static lv_obj_t *quick_play, *quick_pause, *quick_progress, *quick_elapsed, *quick_duration, *quick_hint;
 static char quick_text[13][96];
 static uint32_t quick_color[13];
-static int quick_selection;
+static int quick_selection, quick_music_focus;
 static pid_t quick_task, quick_network_task;
 static unsigned quick_network_counter;
 static lv_timer_t *status_timer;
@@ -384,12 +384,16 @@ static void status_close(void) {
 
 static void quick_select(int delta) {
     quick_selection = (quick_selection + delta + 5) % 5;
-    lv_label_set_text(quick_hint, quick_selection == 3 ? "Left / Right Track    A Play / Pause    B Back"
+    lv_label_set_text(quick_hint, quick_selection == 3 ? "Left / Right Choose    A Select    B Back"
                                                       : "D-pad Adjust    A Select    B Back");
     for (int i = 0; i < 5; ++i) {
         const int active = i == quick_selection;
         lv_obj_set_style_bg_opa(quick_action_cards[i], active ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_opa(quick_action_cards[i], active ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    }
+    for (int i = 0; i < 3; ++i) {
+        const int focused = quick_selection == 3 && i == quick_music_focus;
+        lv_obj_set_style_bg_opa(quick_music_buttons[i], focused ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
     }
 }
 
@@ -398,7 +402,16 @@ static void quick_apply(int delta) {
     if (quick_selection == 0) action = delta < 0 ? "volume-down" : delta > 0 ? "volume-up" : "mute";
     else if (quick_selection == 1 && delta) action = delta < 0 ? "brightness-down" : "brightness-up";
     else if (quick_selection == 2 && delta == 0) action = "power";
-    else if (quick_selection == 3) action = delta < 0 ? "previous" : delta > 0 ? "next" : "music";
+    else if (quick_selection == 3) {
+        static const char *const transport[] = {"previous", "music", "next"};
+        if (delta) {
+            int focus = quick_music_focus + delta;
+            if (focus >= 0 && focus < 3) quick_music_focus = focus;
+            quick_select(0);
+            return;
+        }
+        action = transport[quick_music_focus];
+    }
     else if (quick_selection == 4 && delta == 0) {
         status_close();
         load_mux("net_profile");
@@ -525,6 +538,11 @@ static void status_open(void) {
     quick_track = quick_label(music_row, 52, 7, "No tracks");
     lv_obj_set_width(quick_track, 155);
     lv_label_set_long_mode(quick_track, LV_LABEL_LONG_DOT);
+    for (int i = 0; i < 3; ++i) {
+        quick_music_buttons[i] = quick_box(music_row, 207 + i * 40, 2, 33, 33);
+        lv_obj_set_style_radius(quick_music_buttons[i], 7, 0);
+        lv_obj_set_style_bg_color(quick_music_buttons[i], lv_color_hex(0x67718f), 0);
+    }
     quick_icon(music_row, 211, 6, "previous", 170);
     quick_play = quick_icon(music_row, 251, 6, "play", 170);
     quick_pause = quick_icon(music_row, 251, 6, "pause", 170);
@@ -533,6 +551,7 @@ static void status_open(void) {
     quick_elapsed = quick_label(music_row, 65, 62, "0:00");
     quick_duration = quick_label(music_row, 283, 62, "0:00");
     quick_selection = 0;
+    quick_music_focus = 1;
     quick_select(0);
     cpu_prev_total = 0;
     quick_network_counter = 0;

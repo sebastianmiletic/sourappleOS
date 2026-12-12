@@ -11,6 +11,8 @@ local helper = '/mnt/mmc/MUOS/theme/sourapple/explorer/balatro/mods.py'
 local localMods, notice, task = {}, '', nil
 local restartPending = false
 local choices = {'Resume', 'Balatro options', 'Mods', 'Quit game'}
+local musicFocus = 2
+local transport = {'previous', 'music', 'next'}
 local quick = {'Volume', 'Brightness', 'Low power', 'Music'}
 local tabOrder = {quick = 1, pause = 2, mods = 2, catalogue = 2}
 local tabs = {'quick', 'pause'}
@@ -51,11 +53,15 @@ local function feel()
     end
 end
 local function quickAction(direction, row)
+    if row == 4 and direction ~= 'a' then
+        musicFocus = math.max(1, math.min(3, musicFocus + (direction == 'left' and -1 or 1)))
+        return
+    end
     local commands = {
         {left='volume-down', right='volume-up', a='mute'},
         {left='brightness-down', right='brightness-up'},
         {a='power'},
-        {left='previous', right='next', a='music'},
+        {a=transport[musicFocus]},
     }
     local command=commands[row][direction]
     if command then
@@ -296,6 +302,7 @@ function love.draw()
         g.setScissor(82 * w / 640, 335 * h / 480, 150 * w / 640, 29 * h / 480)
         text(track,82,341,16)
         g.setScissor()
+        if index == 4 then fill(240+(musicFocus-1)*37,332,34,34,{.40,.44,.56,1},7) end
         icon('previous',245,337)
         icon(telemetry.playing and 'pause' or 'play',282,337)
         icon('next',319,337)
@@ -327,7 +334,7 @@ function love.draw()
             g.printf(notice,23,382,329)
         end
     end
-    local hint = tab == 'quick' and index == 4 and 'Left / Right Track    A Play / Pause    B Back'
+    local hint = tab == 'quick' and index == 4 and 'Left / Right Choose    A Select    B Back'
         or 'L/R Tabs    A Select    B Back'
     text(hint,20,447,14,{.70,.74,.83})
     g.pop()

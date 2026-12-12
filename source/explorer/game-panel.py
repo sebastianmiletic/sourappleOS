@@ -26,8 +26,9 @@ CONTROLS = (
     ("volume", {"left": "volume-down", "right": "volume-up", "select": "mute"}),
     ("brightness", {"left": "brightness-down", "right": "brightness-up"}),
     ("power", {"select": "power"}),
-    ("music", {"left": "previous", "right": "next", "select": "music"}),
+    ("music", {}),
 )
+TRANSPORT = ("previous", "music", "next")
 INK = (17, 20, 29)
 EDGE = (47, 53, 70)
 FOCUS = (48, 56, 77)
@@ -55,7 +56,15 @@ def icon(screen, name, x, y, size=22):
     screen.image(ART / f"{name}.png", x, y, size, size)
 
 
-def draw_quick(screen, selection, cpu):
+def quick_input(selection, focus, key):
+    if selection == 3:
+        if key in ("left", "right"):
+            focus = max(0, min(2, focus + (1 if key == "right" else -1)))
+        return focus, TRANSPORT[focus] if key == "select" else None
+    return focus, CONTROLS[selection][1].get(key)
+
+
+def draw_quick(screen, selection, cpu, music_focus):
     for i, (symbol, file, fallback) in enumerate((
         ("wifi", "wifi", "Offline"), ("bluetooth", "bluetooth", ""),
     )):
@@ -105,14 +114,17 @@ def draw_quick(screen, selection, cpu):
     except (IndexError, ValueError):
         elapsed = duration = playing = 0
     screen.text(track, 83, 351, 17, max_width=151)
-    for x, symbol in ((244, "previous"), (281, "pause" if playing else "play"), (318, "next")):
+    for index, symbol in enumerate(("previous", "pause" if playing else "play", "next")):
+        x = 244 + index * 37
+        if selection == 3 and index == music_focus:
+            rounded(screen, x - 5, 344, 35, 35, 8, (103, 113, 143))
         icon(screen, symbol, x, 349, 25)
     bar(screen, 83, 392, 260, elapsed * 100 / duration if duration > 0 else 0)
     screen.text(f"{elapsed // 60}:{elapsed % 60:02}", 83, 403, 13)
     screen.text(f"{duration // 60}:{duration % 60:02}", 345, 403, 13, align="right")
 
 
-def draw_panel(screen, tab, selection, cpu, label, options=(), game_selection=0, metadata=None):
+def draw_panel(screen, tab, selection, cpu, label, options=(), game_selection=0, metadata=None, music_focus=1):
     rounded(screen, 0, 0, 376, 480, 12, INK)
     symbols = ("settings", "fps") if options else ("settings",)
     for index, symbol in enumerate(symbols):
@@ -127,7 +139,7 @@ def draw_panel(screen, tab, selection, cpu, label, options=(), game_selection=0,
     for y in (54, 433):
         screen.draw_line(20, y, 355, y, EDGE)
     if tab == 0:
-        draw_quick(screen, selection, cpu)
+        draw_quick(screen, selection, cpu, music_focus)
     else:
         metadata = metadata or {}
         screen.text(metadata.get("name") or label, 22, 79, 20, max_width=326)
@@ -140,7 +152,7 @@ def draw_panel(screen, tab, selection, cpu, label, options=(), game_selection=0,
             screen.text(title, 34, y + 11, 17)
     hint = "L/R Tabs     A Select     B Back" if options else "D-pad Adjust     A Select     B Back"
     if tab == 0 and selection == 3:
-        hint = "Left / Right Track    A Play / Pause    B Back"
+        hint = "Left / Right Choose    A Select    B Back"
     screen.text(hint, 22, 449, 15)
 
 def number(path):
@@ -254,6 +266,7 @@ def panel(emulator, restore_play, session):
     elif session == "app" and options:
         options.append(("Quit app", "exit"))
     tab = selection = game_selection = 0
+    music_focus = 1
     running = dirty = True
     job = network_job = None
     network_refresh = 0
@@ -286,9 +299,9 @@ def panel(emulator, restore_play, session):
                     game_selection = (game_selection + (-1 if key == "up" else 1)) % len(options)
                 elif key in ("up", "down") and tab == 0:
                     selection = (selection + (-1 if key == "up" else 1)) % len(CONTROLS)
-                elif key in ("select", "left", "right") and tab == 0 and (job is None or job.poll() is not None):
-                    action = CONTROLS[selection][1].get(key)
-                    if action:
+                elif key in ("select", "left", "right") and tab == 0:
+                    music_focus, action = quick_input(selection, music_focus, key)
+                    if action and (job is None or job.poll() is not None):
                         job = subprocess.Popen(["/bin/sh", str(ROOT / "wave-controls.sh"), action])
                 dirty |= bool(key)
             now = time.monotonic()
@@ -303,7 +316,7 @@ def panel(emulator, restore_play, session):
                 next_sample = now + 1
                 dirty = True
             if dirty:
-                draw_panel(screen, tab, selection, cpu, emulator, options, game_selection, metadata)
+                draw_panel(screen, tab, selection, cpu, emulator, options, game_selection, metadata, music_focus)
                 if read_pixels(screen.renderer, None, format_id, pixels, stride) != 0:
                     raise RuntimeError(gfx.error())
                 # Composite just the panel. Keep the original app visible elsewhere.

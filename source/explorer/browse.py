@@ -60,6 +60,7 @@ class Browser:
         self.home_deadline = None
         self.status = False
         self.status_selection = 0
+        self.music_focus = 1
         self.status_task = None
         self.status_data = 0
         self.previous_cpu = gfx.cpu_sample()
@@ -377,7 +378,8 @@ class Browser:
             self.next_refresh = now + 1
             if self.status_task is None or self.status_task.poll() is not None:
                 self.status_task = subprocess.Popen(["/bin/sh", str(ROOT / "quick-status.sh")])
-        import_module("game-panel").draw_panel(self.screen, 0, self.status_selection, self.status_data, "Explore")
+        import_module("game-panel").draw_panel(self.screen, 0, self.status_selection, self.status_data, "Explore",
+                                         music_focus=self.music_focus)
 
     def draw(self):
         d = self.screen
@@ -425,7 +427,8 @@ class Browser:
             elif key in ("up", "down"):
                 self.status_selection = (self.status_selection + (-1 if key == "up" else 1)) % 4
             elif key in ("left", "right", "select"):
-                command = import_module("game-panel").CONTROLS[self.status_selection][1].get(key)
+                self.music_focus, command = import_module("game-panel").quick_input(
+                    self.status_selection, self.music_focus, key)
                 if command and (self.status_task is None or self.status_task.poll() is not None):
                     self.status_task = subprocess.Popen(["/bin/sh", str(ROOT / "wave-controls.sh"), command])
                     self.next_refresh = 0

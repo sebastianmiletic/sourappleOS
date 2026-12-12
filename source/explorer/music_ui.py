@@ -1,6 +1,7 @@
 """Controller-first interface for local and downloadable music."""
 from pathlib import Path
 import re
+from importlib import import_module
 import queue
 import threading
 import time
@@ -19,6 +20,7 @@ APP_ROOT = Path(__file__).resolve().parent
 ICONS = APP_ROOT.parent / "quick-icons"
 KEYS = ("1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm .'")
 TABS = ("Home", "Download", "Library")
+TRANSPORT = ("previous", "music", "next")
 FILTERS = ("All sources", "MP3Juices", "Openverse", "Apple previews")
 
 
@@ -41,6 +43,10 @@ class Music:
         self.bytes = (0, 0)
         self.refresh = 0
         self.queue_files = []
+        self.now_playing = False
+        self.transport_focus = 1
+        self.cover_track = None
+        self.cover = None
         self.set_tab(0)
 
     def set_tab(self, tab):
@@ -86,7 +92,7 @@ class Music:
                     *((name, f"{len(tracks)} tracks", name) for name, tracks in store.playlists().items())]
         if self.tab == 0:
             return [("Find music", "Search and save tracks", "search"),
-                    ("Play or pause", "Play through the SD-card library", "music"),
+                    ("Now Playing", "Open the music player", "music"),
                     ("Browse library", "Open your songs and playlists", "library")]
         if self.tab == 1:
             matches = [track for track in self.results if self.source_filter in (0, self.track_source(track))]
@@ -170,7 +176,30 @@ class Music:
             self.message = str(error)
             return True
 
+    def open_player(self, state):
+        if state:
+            self.message = ""
+            self.now_playing = True
+            self.transport_focus = 1
+
+    def handle_player(self, key):
+        if key == "back" or (key == "select" and self.transport_focus == -1):
+            self.now_playing = False
+        elif key == "up":
+            self.transport_focus = -1
+        elif key == "down" and self.transport_focus == -1:
+            self.transport_focus = 1
+        elif key in ("left", "right") and self.transport_focus >= 0:
+            self.transport_focus = max(0, min(2, self.transport_focus + (1 if key == "right" else -1)))
+        elif key == "select":
+            store.player(TRANSPORT[self.transport_focus])
+        elif key == "start":
+            store.player("music")
+        return True
+
     def handle_button(self, key):
+        if self.now_playing:
+            return self.handle_player(key)
         if self.keyboard:
             if key == "back":
                 self.keyboard = None
@@ -244,21 +273,21 @@ class Music:
                 self.input_text("playlist")
             elif isinstance(value, dict):
                 if saved := self.saved_file(value):
-                    store.player("play", saved)
+                    self.open_player(store.player("play", saved))
                 else:
                     self.start_job("preview" if value.get("store_id") else "download", value)
             elif isinstance(value, tuple):
                 self.playlist, self.index = value[1], 0
             elif isinstance(value, Path):
-                store.player("play", value, [row[2] for row in rows if isinstance(row[2], Path)])
+                self.open_player(store.player("play", value, [row[2] for row in rows if isinstance(row[2], Path)]))
             elif value == "search":
                 self.input_text("search", self.query)
             elif value == "music":
-                store.player("music")
+                self.open_player(store.current() or store.player("resume"))
             elif value == "library":
                 self.set_tab(2)
         if key == "start":
-            store.player("music")
+            self.open_player(store.current() or store.player("resume"))
         return True
 
     def draw(self):
@@ -279,6 +308,10 @@ class Music:
                 self.message = "Downloaded to Library"
             elif kind == "preview":
                 self.message = ""
+                self.open_player(data)
+            elif kind == "cover":
+                if self.cover_track == data[0]:
+                    self.cover = data[1]
             else:
                 self.bytes = (0, 0)
                 self.active_download = None
@@ -286,6 +319,9 @@ class Music:
         self.refresh = time.monotonic() + .75
         d = self.screen
         d.box(0, 0, 640, 480, BG)
+        if self.now_playing:
+            self.draw_player(store.current())
+            return
         d.image(APP_ROOT / "music-mark.png", 23, 15, 29, 29)
         d.text("SourApple Music", 62, 16, 26, TEXT)
         d.text("L1 / R1", 615, 22, 14, MUTED, align="right")
@@ -304,7 +340,7 @@ class Music:
 
         active = store.current()
         if self.tab == 0:
-            self.draw_home(active)
+            self.draw_home()
         else:
             rows = self.rows()
             self.index = min(self.index, max(0, len(rows) - 1))
@@ -356,14 +392,65 @@ class Music:
                                   else "Playing offline" if active else "Saved songs play offline")
         d.text(detail, 76, 406, 14, MUTED, max_width=460)
         d.image(ICONS / ("pause.png" if active and not active.get("paused") else "play.png"), 575, 390, 27, 27)
-        hint = "A Select     Start Play / Pause     B Back"
+        hint = "A Select     Start Now Playing     B Back"
         if self.tab == 1:
             hint = "A Open     Y Source     X Add to playlist     B Back"
         elif self.tab == 2 and not self.pick_playlist:
-            hint = "A Open     X Add to playlist     Start Play / Pause     B Back"
+            hint = "A Open     X Add to playlist     Start Now Playing     B Back"
         d.text(hint, 24, 453, 14, MUTED)
 
-    def draw_home(self, active):
+    def request_cover(self, filename):
+        self.cover_track, self.cover = filename, None
+
+        def load():
+            try:
+                path = store.cover_image(filename)
+            except OSError:
+                path = None
+            self.events.put(("cover", (filename, path)))
+
+        if filename:
+            threading.Thread(target=load, daemon=True).start()
+
+    def draw_player(self, active):
+        d = self.screen
+        rounded = import_module("game-panel").rounded
+        filename = active.get("filename")
+        if filename != self.cover_track:
+            self.request_cover(filename)
+        rounded(d, 22, 14, 89, 34, 8, FOCUS if self.transport_focus == -1 else SURFACE)
+        d.text("‹  Back", 34, 21, 16, ACCENT if self.transport_focus == -1 else TEXT)
+        d.text("Now Playing", 320, 22, 15, MUTED, align="center")
+        d.image(APP_ROOT / "music-mark.png", 591, 16, 25, 25)
+        if self.cover:
+            d.image(self.cover, 220, 60, 200, 200)
+        else:
+            rounded(d, 220, 60, 200, 200, 10, (24, 31, 26))
+            d.image(APP_ROOT / "music-mark.png", 276, 116, 88, 88)
+        title = store.track_title(active) if active else "Nothing playing"
+        d.text(title, 320, 271, 23, TEXT, align="center", max_width=540)
+        if subtitle := active.get("artist") or ("Apple preview" if active.get("preview") else ""):
+            d.text(subtitle, 320, 301, 15, MUTED, align="center", max_width=540)
+        elapsed, duration = store.playback_position(active)
+        rounded(d, 108, 330, 424, 5, 2, LINE)
+        fill = min(424, round(424 * elapsed / duration)) if duration else 0
+        if fill:
+            rounded(d, 108, 330, fill, 5, min(2, fill // 2), ACCENT)
+        d.text(f"{elapsed // 60}:{elapsed % 60:02}", 108, 342, 14, MUTED)
+        d.text(f"{duration // 60}:{duration % 60:02}", 532, 342, 14, MUTED, align="right")
+        playing = active and not active.get("paused")
+        for index, icon in enumerate(("previous", "pause" if playing else "play", "next")):
+            x = 225 + index * 95
+            selected = index == self.transport_focus
+            size = 52 if index == 1 else 43
+            top = 377 + (52 - size) // 2
+            rounded(d, x - size // 2, top, size, size, 10, FOCUS if selected else SURFACE)
+            if selected:
+                d.box(x - 8, top + size - 5, 16, 2, ACCENT)
+            d.image(ICONS / f"{icon}.png", x - 13, top + (size - 26) // 2, 26, 26)
+        d.text(self.message or "D-pad Choose     A Select     B Back", 320, 454, 14, MUTED, align="center")
+
+    def draw_home(self):
         d = self.screen
         d.text("Your music", 23, 123, 38, TEXT)
         count = len(self.queue_files)
@@ -375,8 +462,6 @@ class Music:
         for index, (title, _, _) in enumerate(self.rows()):
             y = 233 + index * 42
             focused = index == self.index
-            if index == 1 and active:
-                title = "Resume music" if active.get("paused") else "Pause music"
             if focused:
                 d.box(23, y, 594, 37, FOCUS)
                 d.box(23, y, 594, 37, ACCENT, frame=True)

@@ -7,9 +7,11 @@ import json
 import os
 import re
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from urllib.parse import urlencode, urlparse
@@ -281,17 +283,40 @@ def download(track, progress):
         temp.unlink(missing_ok=True)
 
 
+def player_alive(state):
+    pid = state.get("pid")
+    if type(pid) is not int or pid <= 1:
+        return False
+    try:
+        arguments = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+    except OSError:
+        return False
+    if not arguments or os.fsencode(state.get("filename", "")) not in arguments:
+        return False
+    if state.get("socket"):
+        return (arguments[0] == b"/usr/bin/mpv"
+                and os.fsencode("--input-ipc-server=" + state["socket"]) in arguments)
+    return arguments[0] == b"/usr/bin/ffplay"
+
+
 def current():
     state = read_json(STATE, {})
-    pid = state.get("pid")
-    if isinstance(pid, int):
-        try:
-            arguments = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-            if b"/usr/bin/ffplay" in arguments and os.fsencode(state.get("filename", "")) in arguments:
-                return state
-        except OSError:
-            pass
-    return {}
+    return state if player_alive(state) else {}
+
+
+def mpv_command(state, *command):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+        connection.settimeout(.5)
+        connection.connect(state["socket"])
+        connection.sendall(json.dumps({"command": command, "request_id": 1}).encode() + b"\n")
+        with connection.makefile("rb") as replies:
+            for line in replies:
+                reply = json.loads(line)
+                if reply.get("request_id") == 1:
+                    if reply["error"] != "success":
+                        raise OSError(reply["error"])
+                    return reply.get("data")
+    raise OSError("The music player closed its control connection")
 
 
 def playback_position(state, now=None):
@@ -301,6 +326,41 @@ def playback_position(state, now=None):
     elapsed = max(0, (state.get("paused_at") or now) - state.get("started", now))
     duration = max(0, state.get("duration", 0))
     return int(min(elapsed, duration) if duration else elapsed), math.ceil(duration)
+
+
+def track_metadata(path):
+    match = re.search(r" \[([a-f0-9]{12})\]$", Path(path).stem)
+    return read_json(SETTINGS / (match[1] + ".json"), {}) if match else {}
+
+
+def cover_image(filename):
+    path = Path(filename)
+    if not path.is_file() or not path.is_relative_to(ROOT):
+        return None
+    match = re.search(r" \[([a-f0-9]{12})\]$", path.stem)
+    if match:
+        catalog_art = SETTINGS / (match[1] + ".png")
+        if catalog_art.is_file():
+            return catalog_art
+    key = hashlib.sha256(os.fsencode(path) + str(path.stat().st_mtime_ns).encode()).hexdigest()[:20]
+    cache = SETTINGS / "art"
+    cache.mkdir(parents=True, exist_ok=True)
+    image = cache / (key + ".png")
+    if image.is_file():
+        return image
+    with tempfile.TemporaryDirectory(dir=cache) as directory:
+        temp = Path(directory) / "cover.png"
+        try:
+            subprocess.run(
+                ["/usr/bin/ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-map", "0:v:0",
+                 "-frames:v", "1", "-vf",
+                 "scale=240:240:force_original_aspect_ratio=increase,crop=240:240", str(temp)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=4,
+                env=playback_environment())
+        except (OSError, subprocess.SubprocessError):
+            return None
+        temp.replace(image)
+    return image
 
 
 def track_title(state):
@@ -337,29 +397,101 @@ def probe_duration(path):
         return 0
 
 
-def start_track(selected, paths, *, title=None, preview=False):
+def start_track(selected, paths, *, title=None, preview=False, position=0, paused=False):
     duration = 0 if preview else probe_duration(selected)
-    proc = subprocess.Popen(["/usr/bin/ffplay", "-nodisp", "-autoexit", "-loglevel", "error", str(selected)],
-                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                            start_new_session=True, env=playback_environment())
-    return {"pid": proc.pid, "filename": str(selected), "paused": False,
-            "queue": [str(item) for item in paths], "started": time.monotonic(),
-            "title": title, "preview": preview, "duration": duration}
+    endpoint = str(Path(tempfile.mkdtemp(prefix="sourapple-mpv-", dir=STATE.parent)) / "control")
+    try:
+        proc = subprocess.Popen(
+            ["/usr/bin/mpv", "--no-config", "--no-terminal", "--no-video", "--ao=alsa",
+             "--audio-stream-silence=yes", f"--input-ipc-server={endpoint}",
+             f"--start={position:.3f}", f"--pause={'yes' if paused else 'no'}", "--", str(selected)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True, env=playback_environment())
+    except OSError:
+        Path(endpoint).parent.rmdir()
+        raise
+    now = time.monotonic()
+    metadata = {} if preview else track_metadata(selected)
+    state = {"pid": proc.pid, "socket": endpoint, "filename": str(selected), "paused": paused,
+             "queue": [str(item) for item in paths], "started": now - position,
+             "title": title or metadata.get("title"), "artist": metadata.get("artist"),
+             "preview": preview, "duration": duration}
+    if paused:
+        state["paused_at"] = now
+    deadline = now + 1
+    while not Path(endpoint).exists() and proc.poll() is None and time.monotonic() < deadline:
+        time.sleep(.02)
+    if not Path(endpoint).exists() or proc.poll() is not None:
+        stop_track(state)
+        raise OSError("Could not start the music player")
+    return state
+
+
+def remove_socket(state):
+    if endpoint := state.get("socket"):
+        path = Path(endpoint)
+        path.unlink(missing_ok=True)
+        try:
+            path.parent.rmdir()
+        except OSError:
+            pass
 
 
 def stop_track(state):
-    if state:
-        try:
-            os.kill(state["pid"], signal.SIGCONT)
-            os.kill(state["pid"], signal.SIGTERM)
-        except ProcessLookupError:
-            pass
+    if player_alive(state):
+        if state.get("socket"):
+            try:
+                mpv_command(state, "quit")
+            except OSError:
+                pass
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            if not player_alive(state):
+                break
+            try:
+                os.kill(state["pid"], sig)
+            except ProcessLookupError:
+                break
+            for _ in range(10):
+                if not player_alive(state):
+                    break
+                time.sleep(.02)
+        if player_alive(state):
+            raise OSError("The previous music player is still stopping")
+    remove_socket(state)
+
+
+def set_paused(state, paused):
+    if not state or bool(state.get("paused")) == paused:
+        return state
+    now = time.monotonic()
+    if not state.get("socket"):
+        position, _ = playback_position(state, now)
+        stop_track(state)
+        return start_track(state["filename"], state["queue"], title=state.get("title"),
+                           preview=state.get("preview", False), position=position, paused=paused)
+    mpv_command(state, "set_property", "pause", paused)
+    now = time.monotonic()
+    if paused:
+        state["paused_at"] = now
+    else:
+        state["started"] += now - state.pop("paused_at", now)
+    state["paused"] = paused
+    return state
 
 
 def start_watcher():
     subprocess.Popen([sys.executable, str(Path(__file__).with_name("wave-music.py")), "watch"],
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      start_new_session=True, env=playback_environment())
+
+
+def watcher_active():
+    with WATCHER_LOCK.open("a") as watcher:
+        try:
+            fcntl.flock(watcher, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        return False
 
 
 def next_queued_track(state, now=None):
@@ -379,44 +511,43 @@ def watch_player():
             fcntl.flock(watcher, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
-        while True:
-            with PLAYER_LOCK.open("a") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
-                state = current()
-                if not state:
-                    previous = read_json(STATE, {})
-                    selected = next_queued_track(previous)
-                    try:
-                        state = start_track(selected, previous["queue"]) if selected else {}
-                    except OSError:
-                        state = {}
-                    write_json(STATE, state)
-                publish_playback(state)
-                if not state:
-                    fcntl.flock(watcher, fcntl.LOCK_UN)
-                    return
-            time.sleep(1)
+        from music_bluetooth import run
+        bluetooth_stop = threading.Event()
+        bluetooth = threading.Thread(target=run, args=(bluetooth_stop,), daemon=True)
+        bluetooth.start()
+        try:
+            while True:
+                with PLAYER_LOCK.open("a") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    state = current()
+                    if not state:
+                        previous = read_json(STATE, {})
+                        selected = next_queued_track(previous)
+                        remove_socket(previous)
+                        try:
+                            state = start_track(selected, previous["queue"]) if selected else {}
+                        except OSError:
+                            state = {}
+                        write_json(STATE, state)
+                    publish_playback(state)
+                    if not state:
+                        fcntl.flock(watcher, fcntl.LOCK_UN)
+                        return
+                time.sleep(1)
+        finally:
+            bluetooth_stop.set()
 
 
 def player(action, path=None, queue=None, *, title=None):
     with PLAYER_LOCK.open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         state = current()
-        if action == "music" and state:
-            paused = state.get("paused", False)
-            now = time.monotonic()
-            try:
-                os.kill(state["pid"], signal.SIGCONT if paused else signal.SIGSTOP)
-            except ProcessLookupError:
-                state = {}
-            else:
-                if paused:
-                    state["started"] += now - state.pop("paused_at", now)
-                else:
-                    state["paused_at"] = now
-                state["paused"] = not paused
+        if action in ("music", "pause", "resume") and state:
+            state = set_paused(state, action == "pause" or (action == "music" and not state.get("paused")))
+        elif action == "pause":
+            return state
         elif action == "stop":
-            stop_track(state)
+            stop_track(state or read_json(STATE, {}))
             state = {}
         else:
             paths = [Path(item) for item in (queue or state.get("queue") or audio_files()) if Path(item).is_file()]
@@ -439,11 +570,16 @@ def player(action, path=None, queue=None, *, title=None):
             else:
                 selected = None
             if selected:
-                replacement = start_track(selected, paths, title=title, preview=action == "preview")
-                stop_track(state)
-                state = replacement
+                stop_track(read_json(STATE, {}) if not state else state)
+                state = {}
+                write_json(STATE, state)
+                try:
+                    state = start_track(selected, paths, title=title, preview=action == "preview")
+                except OSError:
+                    publish_playback(state)
+                    raise
         write_json(STATE, state)
         publish_playback(state)
-        if state:
+        if state and not watcher_active():
             start_watcher()
         return state
