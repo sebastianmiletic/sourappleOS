@@ -187,6 +187,13 @@ for wallpaper in sorted((project / "assets/wallpapers").glob("*.jpg")):
         image.convert("RGB").save(walls / f"wall-{wallpaper.stem}.png", optimize=True)
 
 tiles = theme / "home-slide"
+def tile_font(size, bold=False):
+    avenir = Path("/System/Library/Fonts/Avenir.ttc")
+    if avenir.is_file():
+        return ImageFont.truetype(str(avenir), size, index=2 if bold else 4)
+    return ImageFont.truetype("DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf", size)
+
+
 tile_art = (
     ("balatro", "balatro.jpeg", "Balatro", "Poker roguelike"),
     ("fishy", "sharkypro.jpg", "Sharky Pro", "Device interface"),
@@ -247,13 +254,15 @@ for name, photo, title, subtitle in tile_art:
         draw = ImageDraw.Draw(tile)
         draw.rectangle((left, footer_y, right - 1, bottom - 1), fill="#ffffff")
         scale = width / 224
-        label = ImageFont.load_default(round(25 * scale))
+        title_size = round(25 * scale)
+        label = tile_font(title_size, bold=True)
         while title and label.getlength(title.upper()) + 20 * scale > width:
-            label = ImageFont.load_default(label.size - 1)
-        draw.text((left + round(10 * scale), footer_y + round(12 * scale)), title.upper(), fill="#131318",
-                  font=label, stroke_width=1)
-        draw.text((left + round(10 * scale), footer_y + round(40 * scale)), subtitle, fill="#4a4b51",
-                  font=ImageFont.load_default(round(14 * scale)))
+            title_size -= 1
+            label = tile_font(title_size, bold=True)
+        draw.text((left + round(10 * scale), footer_y + round(18 * scale)), title.upper(),
+                  fill="#000000", font=label, anchor="lt")
+        draw.text((left + round(10 * scale), footer_y + round(42 * scale)), subtitle,
+                  fill="#848484", font=tile_font(round(15 * scale)), anchor="lt")
         if dim != 255:
             tile = tile.point(lambda value: value * dim // 255)
         tile.putalpha(alpha)
@@ -261,6 +270,10 @@ for name, photo, title, subtitle in tile_art:
 
 explorer = theme / "explorer"
 explorer.mkdir(exist_ok=True)
+music_mark = Image.new("RGBA", (29, 29))
+logo = ImageOps.contain(apple, (25, 25), Image.Resampling.NEAREST)
+music_mark.alpha_composite(logo, ((29 - logo.width) // 2, (29 - logo.height) // 2))
+music_mark.save(explorer / "music-mark.png")
 for percent in (20, 78):
     splash = Image.new("RGB", (640, 480), "#141824")
     mark = ImageOps.contain(apple, (94, 98), Image.Resampling.NEAREST)

@@ -203,22 +203,46 @@ def preview(track):
     return player("preview", url, title=track["title"])
 
 
+def download_identity(track):
+    if track.get("source") == "mp3juices":
+        identifier = track.get("video_id", "")
+        if not isinstance(identifier, str) or not VIDEO_ID.fullmatch(identifier):
+            raise ValueError("Invalid MP3Juices video.")
+        return "https://www.youtube.com/watch?v=" + identifier
+    if track.get("license_url") and isinstance(track.get("url"), str):
+        return track["url"]
+    return None
+
+
+def download_key(track):
+    identity = download_identity(track)
+    return hashlib.sha256(identity.encode()).hexdigest()[:12] if identity else None
+
+
+def downloaded_files():
+    files = {}
+    for path in DOWNLOADS.iterdir() if DOWNLOADS.is_dir() else ():
+        match = re.search(r" \[([a-f0-9]{12})\]$", path.stem)
+        if match and path.suffix.casefold() in FORMATS and path.is_file() and path.stat().st_size > 0:
+            files[match[1]] = path
+    return files
+
+
 def download(track, progress):
+    identity = download_identity(track)
+    if not identity:
+        raise ValueError("This source offers a preview only.")
+    key = download_key(track)
+    already_saved = downloaded_files().get(key)
+    if already_saved:
+        return already_saved
     via_mp3 = track.get("source") == "mp3juices"
-    if via_mp3:
-        original = convert_mp3(track)
-        extension = ".mp3"
-        identity = "https://www.youtube.com/watch?v=" + track["video_id"]
-    else:
-        if not track.get("license_url"):
-            raise ValueError("This source offers a preview only.")
-        original = identity = track["url"]
-        extension = "." + track["filetype"].lower()
+    extension = ".mp3" if via_mp3 else "." + track["filetype"].lower()
     if extension not in FORMATS:
         raise ValueError("Unsupported audio format.")
-    name = re.sub(r"[\\/:*?\"<>|\x00-\x1f]+", " ", track["title"]).strip()[:75] or "Track"
-    key = hashlib.sha256(identity.encode()).hexdigest()[:12]
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", track["title"]).strip()[:75] or "Track"
     path = DOWNLOADS / f"{name} [{key}]{extension}"
+    original = convert_mp3(track) if via_mp3 else identity
     DOWNLOADS.mkdir(parents=True, exist_ok=True)
     temp = path.with_suffix(".download")
     try:
