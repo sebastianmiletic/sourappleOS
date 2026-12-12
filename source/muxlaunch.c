@@ -192,6 +192,7 @@ static lv_obj_t *quick_action_cards[5];
 static lv_obj_t *quick_sliders[2];
 static lv_obj_t *quick_gauges[8];
 static lv_obj_t *quick_page, *quick_clock, *quick_battery, *quick_track;
+static lv_obj_t *quick_play, *quick_pause, *quick_progress, *quick_elapsed, *quick_duration, *quick_hint;
 static char quick_text[13][96];
 static uint32_t quick_color[13];
 static int quick_selection;
@@ -284,6 +285,35 @@ static uint32_t quick_load_color(long n) {
     return n >= 85 ? 0xff888e : n >= 65 ? 0xffcf80 : 0x79e1ba;
 }
 
+static void quick_update_music(void) {
+    char track[96] = "No tracks", timing[64], elapsed_text[24], duration_text[24];
+    int elapsed = 0, duration = 0, playing = 0;
+    FILE *file = fopen("/run/waveos-now-playing", "r");
+    if (file) {
+        if (fgets(track, sizeof(track), file)) {
+            track[strcspn(track, "\r\n")] = '\0';
+            if (fgets(timing, sizeof(timing), file) &&
+                sscanf(timing, "%d %d %d", &elapsed, &duration, &playing) != 3) {
+                elapsed = duration = playing = 0;
+            }
+        }
+        fclose(file);
+    }
+    if (strcmp(track, lv_label_get_text(quick_track))) lv_label_set_text(quick_track, track);
+    if (playing) {
+        lv_obj_add_flag(quick_play, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(quick_pause, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_clear_flag(quick_play, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(quick_pause, LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_bar_set_value(quick_progress, duration > 0 ? elapsed * 100 / duration : 0, LV_ANIM_OFF);
+    snprintf(elapsed_text, sizeof(elapsed_text), "%d:%02d", elapsed / 60, elapsed % 60);
+    snprintf(duration_text, sizeof(duration_text), "%d:%02d", duration / 60, duration % 60);
+    if (strcmp(elapsed_text, lv_label_get_text(quick_elapsed))) lv_label_set_text(quick_elapsed, elapsed_text);
+    if (strcmp(duration_text, lv_label_get_text(quick_duration))) lv_label_set_text(quick_duration, duration_text);
+}
+
 static void status_refresh(lv_timer_t *timer __attribute__((unused))) {
     if (quick_network_task > 0 && waitpid(quick_network_task, NULL, WNOHANG) != 0) quick_network_task = 0;
     if (!quick_network_task && quick_network_counter++ % 4 == 0) {
@@ -297,10 +327,9 @@ static void status_refresh(lv_timer_t *timer __attribute__((unused))) {
         }
     }
     if (quick_task > 0 && waitpid(quick_task, NULL, WNOHANG) != 0) quick_task = 0;
-    char wifi[96] = "", bt[96] = "", ram[32] = "—", music[96] = "No tracks", gpu[36] = "—";
+    char wifi[96] = "", bt[96] = "", ram[32] = "—", gpu[36] = "—";
     status_read("/run/sourapple-quick/wifi", wifi, sizeof(wifi));
     status_read("/run/sourapple-quick/bluetooth", bt, sizeof(bt));
-    status_read("/run/waveos-now-playing", music, sizeof(music));
     const int online = wifi[0] != 0;
     const long battery = status_number("/sys/class/power_supply/axp2202-battery/capacity");
     const long cpu = status_cpu(), gpu_hz = status_number("/sys/class/devfreq/gpu/cur_freq");
@@ -342,7 +371,7 @@ static void status_refresh(lv_timer_t *timer __attribute__((unused))) {
     if (clock && strcmp(clock, lv_label_get_text(quick_clock))) lv_label_set_text(quick_clock, clock);
     snprintf(state, sizeof(state), battery >= 0 ? "%ld%%" : "—", battery);
     if (strcmp(state, lv_label_get_text(quick_battery))) lv_label_set_text(quick_battery, state);
-    if (strcmp(music, lv_label_get_text(quick_track))) lv_label_set_text(quick_track, music);
+    quick_update_music();
 }
 
 static void status_close(void) {
@@ -355,6 +384,8 @@ static void status_close(void) {
 
 static void quick_select(int delta) {
     quick_selection = (quick_selection + delta + 5) % 5;
+    lv_label_set_text(quick_hint, quick_selection == 3 ? "Left / Right Track    A Play / Pause    B Back"
+                                                      : "D-pad Adjust    A Select    B Back");
     for (int i = 0; i < 5; ++i) {
         const int active = i == quick_selection;
         lv_obj_set_style_bg_opa(quick_action_cards[i], active ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
@@ -404,7 +435,7 @@ static lv_obj_t *quick_label(lv_obj_t *parent, int x, int y, const char *text) {
     return label;
 }
 
-static void quick_icon(lv_obj_t *parent, int x, int y, const char *name, int scale) {
+static lv_obj_t *quick_icon(lv_obj_t *parent, int x, int y, const char *name, int scale) {
     char path[MAX_BUFFER_SIZE];
     snprintf(path, sizeof(path), "M:%s/quick-icons/%s.png", theme_base, name);
     lv_obj_t *image = lv_img_create(parent);
@@ -412,6 +443,7 @@ static void quick_icon(lv_obj_t *parent, int x, int y, const char *name, int sca
     lv_img_set_pivot(image, 0, 0);
     lv_img_set_zoom(image, scale);
     lv_obj_set_pos(image, x, y);
+    return image;
 }
 
 static lv_obj_t *quick_bar(lv_obj_t *parent, int x, int y, int w) {
@@ -465,7 +497,7 @@ static void status_open(void) {
     quick_rule(status_panel, 433);
     quick_action_cards[4] = quick_box(quick_page, 18, 61, 340, 29);
     quick_focus_style(quick_action_cards[4]);
-    quick_label(status_panel, 20, 447, "D-pad Adjust    A Select    B Back");
+    quick_hint = quick_label(status_panel, 20, 447, "D-pad Adjust    A Select    B Back");
     for (int i = 0; i < 6; ++i) {
         if (i == 2) continue;
         quick_icon(quick_page, 22, rows[i], icons[i], 192);
@@ -494,10 +526,12 @@ static void status_open(void) {
     lv_obj_set_width(quick_track, 155);
     lv_label_set_long_mode(quick_track, LV_LABEL_LONG_DOT);
     quick_icon(music_row, 211, 6, "previous", 170);
-    quick_icon(music_row, 251, 6, "play", 170);
+    quick_play = quick_icon(music_row, 251, 6, "play", 170);
+    quick_pause = quick_icon(music_row, 251, 6, "pause", 170);
     quick_icon(music_row, 291, 6, "next", 170);
-    quick_bar(music_row, 65, 52, 260);
-    quick_label(music_row, 65, 62, "0:00");
+    quick_progress = quick_bar(music_row, 65, 52, 260);
+    quick_elapsed = quick_label(music_row, 65, 62, "0:00");
+    quick_duration = quick_label(music_row, 283, 62, "0:00");
     quick_selection = 0;
     quick_select(0);
     cpu_prev_total = 0;

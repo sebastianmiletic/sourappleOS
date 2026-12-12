@@ -24,6 +24,17 @@ local function readPath(path)
     file:close()
     return data
 end
+local function readMusic()
+    local file = io.open('/run/waveos-now-playing', 'r')
+    if not file then return '', 0, 0, false end
+    local title = file:read('*l') or ''
+    local elapsed, duration, playing = (file:read('*l') or ''):match('^(%d+) (%d+) ([01])$')
+    file:close()
+    return title, tonumber(elapsed) or 0, tonumber(duration) or 0, playing == '1'
+end
+local function trackTime(seconds)
+    return string.format('%d:%02d', math.floor(seconds / 60), seconds % 60)
+end
 local function feel()
     if feelInstalled or not G or not G.SETTINGS or not G.FUNCS or not G.FUNCS.play_cards_from_highlighted then return end
     feelInstalled = true
@@ -51,7 +62,7 @@ local function quickAction(direction, row)
         local code='os.execute((...))'
         local file=love.filesystem.newFileData(code, 'wave-control.lua')
         local worker=love.thread.newThread(file)
-        worker:start('/bin/sh /mnt/mmc/MUOS/theme/sourapple/explorer/wave-controls.sh '..command)
+        worker:start('env -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/sh /mnt/mmc/MUOS/theme/sourapple/explorer/wave-controls.sh '..command)
         _G.waveos_control_worker=worker
     end
 end
@@ -136,7 +147,7 @@ local function home()
         active, tab, index = not active, 'quick', 1
         if active and (not networkTask or not networkTask:isRunning()) then
             networkTask=love.thread.newThread(love.filesystem.newFileData(
-                "os.execute('/bin/sh /mnt/mmc/MUOS/theme/sourapple/explorer/quick-status.sh')", 'wave-network.lua'))
+                "os.execute('env -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/sh /mnt/mmc/MUOS/theme/sourapple/explorer/quick-status.sh')", 'wave-network.lua'))
             networkTask:start()
         end
     else
@@ -241,13 +252,14 @@ function love.draw()
     if love.timer.getTime() >= nextSample then
         local value=tonumber(readPath('/opt/muos/config/settings/general/brightness'))
         local maximum=tonumber(readPath('/opt/muos/device/config/screen/bright'))
+        local track, elapsed, duration, playing = readMusic()
         telemetry={volume=tonumber(readPath('/opt/muos/config/settings/general/volume')) or 0,
             brightness=(value and maximum and maximum>0) and math.floor(value*100/maximum) or 0,
             battery=tonumber(readPath('/sys/class/power_supply/axp2202-battery/capacity')) or 0,
             wifi=readPath('/run/sourapple-quick/wifi'),
             bluetooth=readPath('/run/sourapple-quick/bluetooth'),
             power=readPath('/run/waveos-power-cap')~='' and 'On' or 'Off',
-            track=readPath('/run/waveos-now-playing')}
+            track=track, elapsed=elapsed, duration=duration, playing=playing}
         nextSample=love.timer.getTime()+1
     end
     text(os.date('%H:%M'),218,19,17)
@@ -280,14 +292,17 @@ function love.draw()
         if index == 4 then fill(18,325,338,86,{.18,.21,.29,1},7) end
         fill(24,334,49,49,{.21,.23,.31,1},7)
         icon('music',37,347)
-        text(telemetry.track ~= '' and telemetry.track:sub(1, 23) or 'No tracks',82,341,16)
+        local track = telemetry.track ~= '' and telemetry.track or 'No tracks'
+        g.setScissor(82 * w / 640, 335 * h / 480, 150 * w / 640, 29 * h / 480)
+        text(track,82,341,16)
+        g.setScissor()
         icon('previous',245,337)
-        local playing = telemetry.track ~= '' and not telemetry.track:match('^Paused') and not telemetry.track:match('^No tracks')
-        icon(playing and 'pause' or 'play',282,337)
+        icon(telemetry.playing and 'pause' or 'play',282,337)
         icon('next',319,337)
-        bar(82,377,0,252)
-        text('0:00',82,391,13)
-        text('0:00',306,391,13)
+        local elapsed, duration = telemetry.elapsed or 0, telemetry.duration or 0
+        bar(82,377,duration > 0 and elapsed * 100 / duration or 0,252)
+        text(trackTime(elapsed),82,391,13)
+        text(trackTime(duration),306,391,13)
     else
         local title=({pause='Balatro',mods='Installed mods',catalogue='Mod catalogue'})[tab]
         text(title,22,69,23)
@@ -312,6 +327,8 @@ function love.draw()
             g.printf(notice,23,382,329)
         end
     end
-    text('L/R Tabs    A Select    B Back',20,447,15,{.70,.74,.83})
+    local hint = tab == 'quick' and index == 4 and 'Left / Right Track    A Play / Pause    B Back'
+        or 'L/R Tabs    A Select    B Back'
+    text(hint,20,447,14,{.70,.74,.83})
     g.pop()
 end

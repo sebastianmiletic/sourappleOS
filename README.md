@@ -27,7 +27,7 @@ python3 /mnt/mmc/MUOS/theme/sourapple/explorer/balatro/install-menu.py
 
 ## Controls
 
-- Home twice opens Quick controls. L1 and R1 switch tabs. Left and Right adjust volume, brightness, or the local track. Put music in `MUSIC/` on the SD card.
+- Home twice opens Quick controls. L1 and R1 switch tabs. Put music in `MUSIC/` on the SD card. Playback continues in apps and games. Highlight the music row in Quick controls and use A to play or pause and Left or Right to change tracks.
 - While browsing consoles or games, Y opens the Search keyboard immediately or closes Search. Start switches between typing and results.
 - Use the paintbrush to edit Home. A picks up or places a tile and Left or Right moves it. Up selects the left, middle or right header region; A toggles icons there and B closes the multi-select list. Each region can show up to four different items, including live Wi-Fi signal bars. Down reaches Wallpaper, Tile style, Font style and Font size. Choose one of the five Live wallpapers for animated PSP-inspired ribbons. The wallpaper pack includes original Balatro-inspired card palettes, retro grids, pixel-art scenes and regular gradients. Y opens tile visibility. Start saves. To add personal PNG, JPEG or WebP wallpapers, place them in `MUOS/wallpapers` and press X in the wallpaper picker.
 - In the Mustard Terminal Codex console, Select shows the keyboard and Start submits the line. `/tui` opens the full-screen Codex interface and `/exit` returns to the shell. The handheld kernel lacks the namespace support required by Codex’s standard Linux sandbox. The dedicated launcher uses full filesystem access.

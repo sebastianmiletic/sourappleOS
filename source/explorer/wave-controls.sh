@@ -43,5 +43,6 @@ case "$1" in
     fi
     ;;
   music|previous|next)
+    unset LD_PRELOAD LD_LIBRARY_PATH
     exec python3 "$(dirname "$0")/wave-music.py" "$1";;
 esac

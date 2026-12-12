@@ -98,14 +98,18 @@ def draw_quick(screen, selection, cpu):
         rounded(screen, 18, 340, 340, 82, 8, FOCUS)
     rounded(screen, 23, 350, 48, 48, 8, EDGE)
     icon(screen, "music", 34, 360, 26)
-    state = gfx.read("/run/waveos-now-playing", "No tracks")
-    screen.text(state, 83, 351, 17, max_width=151)
-    play = "pause" if state != "No tracks" and not state.startswith(("Paused", "No tracks")) else "play"
-    for x, symbol in ((244, "previous"), (281, play), (318, "next")):
+    lines = gfx.read("/run/waveos-now-playing", "No tracks").splitlines()
+    track = lines[0] if lines else "No tracks"
+    try:
+        elapsed, duration, playing = map(int, lines[1].split())
+    except (IndexError, ValueError):
+        elapsed = duration = playing = 0
+    screen.text(track, 83, 351, 17, max_width=151)
+    for x, symbol in ((244, "previous"), (281, "pause" if playing else "play"), (318, "next")):
         icon(screen, symbol, x, 349, 25)
-    bar(screen, 83, 392, 260, 0)
-    screen.text("0:00", 83, 403, 13)
-    screen.text("0:00", 345, 403, 13, align="right")
+    bar(screen, 83, 392, 260, elapsed * 100 / duration if duration > 0 else 0)
+    screen.text(f"{elapsed // 60}:{elapsed % 60:02}", 83, 403, 13)
+    screen.text(f"{duration // 60}:{duration % 60:02}", 345, 403, 13, align="right")
 
 
 def draw_panel(screen, tab, selection, cpu, label, options=(), game_selection=0, metadata=None):
@@ -135,6 +139,8 @@ def draw_panel(screen, tab, selection, cpu, label, options=(), game_selection=0,
                 rounded(screen, 19, y, 337, 41, 8, FOCUS)
             screen.text(title, 34, y + 11, 17)
     hint = "L/R Tabs     A Select     B Back" if options else "D-pad Adjust     A Select     B Back"
+    if tab == 0 and selection == 3:
+        hint = "Left / Right Track    A Play / Pause    B Back"
     screen.text(hint, 22, 449, 15)
 
 def number(path):

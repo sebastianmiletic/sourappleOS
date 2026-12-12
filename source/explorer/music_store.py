@@ -1,12 +1,14 @@
 """Local music library and Openverse downloads for SourApple Music."""
 from concurrent.futures import ThreadPoolExecutor
 import fcntl
+import math
 import hashlib
 import json
 import os
 import re
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -16,6 +18,8 @@ from urllib.request import Request, urlopen
 ROOT = Path("/mnt/mmc/MUSIC")
 STATE = Path("/run/waveos-music.json")
 NOW_PLAYING = Path("/run/waveos-now-playing")
+PLAYER_LOCK = Path("/run/waveos-music.lock")
+WATCHER_LOCK = Path("/run/waveos-music-watcher.lock")
 SETTINGS = ROOT / ".sourapple"
 DOWNLOADS = ROOT / "Downloads"
 FORMATS = {".mp3", ".ogg", ".flac", ".wav", ".m4a", ".opus"}
@@ -290,43 +294,156 @@ def current():
     return {}
 
 
+def playback_position(state, now=None):
+    if not state:
+        return 0, 0
+    now = time.monotonic() if now is None else now
+    elapsed = max(0, (state.get("paused_at") or now) - state.get("started", now))
+    duration = max(0, state.get("duration", 0))
+    return int(min(elapsed, duration) if duration else elapsed), math.ceil(duration)
+
+
+def track_title(state):
+    return state.get("title") or Path(state["filename"]).stem.split(" [")[0]
+
+
+def publish_playback(state):
+    elapsed, duration = playback_position(state)
+    paused = bool(state.get("paused"))
+    label = ("Paused · " if paused else "") + track_title(state) if state else "No tracks"
+    label = " ".join(label.splitlines()).encode()[:92].decode("utf-8", errors="ignore")
+    temporary = NOW_PLAYING.with_suffix(".next")
+    temporary.write_text(f"{label}\n{elapsed} {duration} {int(bool(state) and not paused)}\n")
+    temporary.replace(NOW_PLAYING)
+
+
+def playback_environment():
+    env = dict(os.environ)
+    for name in ("LD_PRELOAD", "LD_LIBRARY_PATH"):
+        env.pop(name, None)
+    # Use muOS's shared PipeWire-backed ALSA output, including during emulation.
+    env.update(XDG_RUNTIME_DIR="/run", PIPEWIRE_RUNTIME_DIR="/run", SDL_AUDIODRIVER="alsa")
+    return env
+
+
+def probe_duration(path):
+    try:
+        result = subprocess.run(["/usr/bin/ffprobe", "-v", "error", "-show_entries", "format=duration",
+                                 "-of", "csv=p=0", str(path)], capture_output=True, text=True,
+                                check=True, timeout=3, env=playback_environment())
+        duration = float(result.stdout.strip())
+        return duration if math.isfinite(duration) and duration > 0 else 0
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 0
+
+
+def start_track(selected, paths, *, title=None, preview=False):
+    duration = 0 if preview else probe_duration(selected)
+    proc = subprocess.Popen(["/usr/bin/ffplay", "-nodisp", "-autoexit", "-loglevel", "error", str(selected)],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            start_new_session=True, env=playback_environment())
+    return {"pid": proc.pid, "filename": str(selected), "paused": False,
+            "queue": [str(item) for item in paths], "started": time.monotonic(),
+            "title": title, "preview": preview, "duration": duration}
+
+
+def stop_track(state):
+    if state:
+        try:
+            os.kill(state["pid"], signal.SIGCONT)
+            os.kill(state["pid"], signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+
+
+def start_watcher():
+    subprocess.Popen([sys.executable, str(Path(__file__).with_name("wave-music.py")), "watch"],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True, env=playback_environment())
+
+
+def next_queued_track(state, now=None):
+    if (not state.get("duration") or state.get("preview") or state.get("paused")
+            or playback_position(state, now)[0] + 2 < state["duration"]):
+        return None
+    paths = state.get("queue", [])
+    if state["filename"] not in paths:
+        return None
+    index = paths.index(state["filename"])
+    return next((Path(item) for item in paths[index + 1:] if Path(item).is_file()), None)
+
+
+def watch_player():
+    with WATCHER_LOCK.open("a") as watcher:
+        try:
+            fcntl.flock(watcher, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        while True:
+            with PLAYER_LOCK.open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                state = current()
+                if not state:
+                    previous = read_json(STATE, {})
+                    selected = next_queued_track(previous)
+                    try:
+                        state = start_track(selected, previous["queue"]) if selected else {}
+                    except OSError:
+                        state = {}
+                    write_json(STATE, state)
+                publish_playback(state)
+                if not state:
+                    fcntl.flock(watcher, fcntl.LOCK_UN)
+                    return
+            time.sleep(1)
+
+
 def player(action, path=None, queue=None, *, title=None):
-    with Path("/run/waveos-music.lock").open("w") as lock:
+    with PLAYER_LOCK.open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         state = current()
-        paths = [Path(item) for item in (queue or state.get("queue") or audio_files()) if Path(item).is_file()]
         if action == "music" and state:
             paused = state.get("paused", False)
-            os.kill(state["pid"], signal.SIGCONT if paused else signal.SIGSTOP)
-            state["paused"] = not paused
+            now = time.monotonic()
+            try:
+                os.kill(state["pid"], signal.SIGCONT if paused else signal.SIGSTOP)
+            except ProcessLookupError:
+                state = {}
+            else:
+                if paused:
+                    state["started"] += now - state.pop("paused_at", now)
+                else:
+                    state["paused_at"] = now
+                state["paused"] = not paused
         elif action == "stop":
-            if state:
-                os.kill(state["pid"], signal.SIGCONT)
-                os.kill(state["pid"], signal.SIGTERM)
+            stop_track(state)
             state = {}
-        elif paths or action == "preview":
-            index = paths.index(Path(state["filename"])) if state and Path(state["filename"]) in paths else -1
-            offset = -1 if action == "previous" else 1
+        else:
+            paths = [Path(item) for item in (queue or state.get("queue") or audio_files()) if Path(item).is_file()]
             if action == "preview":
                 selected = path
-            else:
-                selected = Path(path) if path else paths[(index + offset) % len(paths)]
+            elif path or paths:
+                if path:
+                    selected = Path(path)
+                else:
+                    previous = Path(state["filename"]) if state else None
+                    if previous in paths:
+                        index = paths.index(previous) + (-1 if action == "previous" else 1)
+                    else:
+                        index = -1 if action == "previous" else 0
+                    selected = paths[index % len(paths)]
                 if not selected.is_file() or not selected.is_relative_to(ROOT):
                     raise ValueError("The song is no longer in Music.")
-            if state:
-                os.kill(state["pid"], signal.SIGCONT)
-                os.kill(state["pid"], signal.SIGTERM)
-            env = dict(os.environ)
-            env.pop("LD_PRELOAD", None)
-            env.setdefault("XDG_RUNTIME_DIR", "/run")
-            env.setdefault("PIPEWIRE_RUNTIME_DIR", "/run")
-            proc = subprocess.Popen(["/usr/bin/ffplay", "-nodisp", "-autoexit", "-loglevel", "error", str(selected)],
-                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL, start_new_session=True, env=env)
-            state = {"pid": proc.pid, "filename": str(selected), "paused": False,
-                     "queue": [str(item) for item in paths], "started": time.monotonic(),
-                     "title": title, "preview": action == "preview"}
+                if selected not in paths:
+                    paths.insert(0, selected)
+            else:
+                selected = None
+            if selected:
+                replacement = start_track(selected, paths, title=title, preview=action == "preview")
+                stop_track(state)
+                state = replacement
         write_json(STATE, state)
-        title = (state.get("title") or Path(state["filename"]).stem.split(" [")[0]) if state else "No tracks"
-        NOW_PLAYING.write_text(("Paused · " if state.get("paused") else "") + title)
+        publish_playback(state)
+        if state:
+            start_watcher()
         return state
