@@ -38,6 +38,7 @@ fi
 SOUR_ASSETS=/mnt/mmc/MUOS/theme/sourapple/explorer
 if [ "$(GET_VAR config theme/active)" = sourapple ] && [ -r "$SOUR_ASSETS/photos.py" ]; then
     python3 "$SOUR_ASSETS/photos.py" </dev/null >/dev/null 2>&1 &
+    python3 "$SOUR_ASSETS/connectivity.py" watch </dev/null >/dev/null 2>&1 &
 fi
 
 SOUR_APP_PROGRESS() {

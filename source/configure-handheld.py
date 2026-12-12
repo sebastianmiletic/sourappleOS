@@ -156,6 +156,43 @@ if hotkey.is_file():
     if original.count(short) == 1:
         update(hotkey, original.replace(short, gesture))
 
+# A manually entered saver does not set muhotkey's internal idle timer.
+# Accept an explicit wake from the controller monitor and from the power key.
+if hotkey.is_file():
+    original = hotkey.read_text()
+    if "SOUR_SAVER_WAKE)" not in original:
+        original = original.replace(
+            '\t\tIDLE_ACTIVE) IS_NORMAL_MODE && IS_HANDHELD_MODE && DISPLAY_ACTIVE ;;',
+            """        IDLE_ACTIVE | SOUR_SAVER_WAKE)
+            rm -f /run/sourapple-manual-saver
+            if [ -e "$IS_IDLE" ]; then
+                IS_NORMAL_MODE && IS_HANDHELD_MODE && DISPLAY_ACTIVE
+            fi
+            ;;""", 1)
+        original = original.replace(
+            '\t\tSLEEP_SHORT)\n\t\t\tif [ "$(GET_VAR config theme/active)" != sourapple ]; then',
+            """        SLEEP_SHORT)
+            if [ -e /run/sourapple-manual-saver ]; then
+                rm -f /run/sourapple-manual-saver
+                IS_NORMAL_MODE && IS_HANDHELD_MODE && DISPLAY_ACTIVE
+            elif [ "$(GET_VAR config theme/active)" != sourapple ]; then""", 1)
+        original = original.replace(
+            '\t\t\t\tSOUR_POWER_PENDING=\n\t\t\t\tIS_NORMAL_MODE && IS_HANDHELD_MODE && DISPLAY_IDLE',
+            """                SOUR_POWER_PENDING=
+                if IS_NORMAL_MODE && IS_HANDHELD_MODE; then
+                    : >/run/sourapple-manual-saver
+                    DISPLAY_IDLE
+                fi""", 1)
+        update(hotkey, original)
+
+# muOS runs WirePlumber as a system service without a logind session.
+for bluez_conf in (
+    Path("/opt/muos/share/conf/rootfs/bluetooth.lua"),
+    Path("/usr/share/wireplumber/bluetooth.lua.d/50-bluez-config.lua"),
+):
+    if bluez_conf.is_file():
+        update(bluez_conf, bluez_conf.read_text().replace('["with-logind"] = true', '["with-logind"] = false'))
+
 # The physical buttons and sidebar share the stock volume lock and output routing.
 audio = Path("/opt/muos/script/device/audio.sh")
 if audio.is_file():

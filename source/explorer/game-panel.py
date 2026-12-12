@@ -13,6 +13,7 @@ import sys
 import time
 
 import display as gfx
+from connectivity import read_rows
 
 ROOT = Path(__file__).resolve().parent
 SYSTEM = Path("/sys/class/graphics/fb0")
@@ -27,6 +28,8 @@ CONTROLS = (
     ("brightness", {"left": "brightness-down", "right": "brightness-up"}),
     ("power", {"select": "power"}),
     ("music", {}),
+    ("wifi", {}),
+    ("bluetooth", {}),
 )
 TRANSPORT = ("previous", "music", "next")
 INK = (17, 20, 29)
@@ -64,11 +67,65 @@ def quick_input(selection, focus, key):
     return focus, CONTROLS[selection][1].get(key)
 
 
+class ConnectivityPicker:
+    def __init__(self):
+        self.kind = None
+        self.selected = 0
+        self.job = None
+
+    def rows(self):
+        return [row for row in read_rows(self.kind) if row[0] != "settings"]
+
+    def run(self, action, *arguments):
+        if self.job is None or self.job.poll() is not None:
+            self.job = subprocess.Popen([sys.executable, str(ROOT / "connectivity.py"),
+                                         action, self.kind, *arguments])
+
+    def open(self, selection):
+        self.kind = CONTROLS[selection][0]
+        self.selected = 0
+        self.run("list")
+
+    def handle(self, key):
+        rows = self.rows()
+        if key == "back":
+            self.kind = None
+        elif rows:
+            self.selected = min(self.selected, len(rows) - 1)
+            if key in ("up", "down"):
+                self.selected = (self.selected + (1 if key == "down" else -1)) % len(rows)
+            elif key == "select":
+                self.run("select", rows[self.selected][0])
+
+    def draw(self, screen):
+        if not self.kind:
+            return
+        rounded(screen, 16, 65, 340, 358, 12, (25, 30, 43))
+        icon(screen, self.kind, 30, 75)
+        screen.text("Wi-Fi networks" if self.kind == "wifi" else "Bluetooth devices", 63, 77, 17)
+        rows = self.rows()
+        if not rows:
+            busy = self.job and self.job.poll() is None
+            empty = "No saved Wi-Fi networks" if self.kind == "wifi" else "No paired devices"
+            screen.text("Checking…" if busy else empty, 38, 122, 16)
+        start = max(0, min(self.selected - 4, len(rows) - 6))
+        for index, (_, title, status) in enumerate(rows[start:start + 6], start):
+            y = 112 + (index - start) * 49
+            if index == self.selected:
+                rounded(screen, 26, y, 320, 46, 7, FOCUS)
+            screen.text(title, 36, y + 2, 16, max_width=298)
+            screen.text(status, 36, y + 23, 14, SLATE)
+        screen.box(18, 443, 340, 32, INK)
+        screen.text("D-pad Navigate    A Select    B Back", 22, 449, 15)
+
+
 def draw_quick(screen, selection, cpu, music_focus):
     for i, (symbol, file, fallback) in enumerate((
-        ("wifi", "wifi", "Offline"), ("bluetooth", "bluetooth", ""),
+        ("wifi", "wifi", "Offline"), ("bluetooth", "bluetooth", "Bluetooth"),
     )):
         y = 66 + i * 29
+        if selection == i + 4:
+            rounded(screen, 18, y - 4, 340, 28, 6, FOCUS)
         icon(screen, symbol, 23, y)
         screen.text(gfx.read(f"/run/sourapple-quick/{file}") or fallback, 57, y + 2, 17, max_width=292)
     ram, total = gfx.memory()
@@ -124,7 +181,7 @@ def draw_quick(screen, selection, cpu, music_focus):
     screen.text(f"{duration // 60}:{duration % 60:02}", 345, 403, 13, align="right")
 
 
-def draw_panel(screen, tab, selection, cpu, label, options=(), game_selection=0, metadata=None, music_focus=1):
+def draw_panel(screen, tab, selection, cpu, label, options=(), game_selection=0, metadata=None, music_focus=1, picker=None):
     rounded(screen, 0, 0, 376, 480, 12, INK)
     symbols = ("settings", "fps") if options else ("settings",)
     for index, symbol in enumerate(symbols):
@@ -267,6 +324,7 @@ def panel(emulator, restore_play, session):
         options.append(("Quit app", "exit"))
     tab = selection = game_selection = 0
     music_focus = 1
+    picker = ConnectivityPicker()
     from photos import ScreenshotChord, trigger_capture
     screenshot = ScreenshotChord()
     running = dirty = True
@@ -286,8 +344,13 @@ def panel(emulator, restore_play, session):
                 key = None
                 if kind == 1:
                     mapped = BUTTONS.get(code)
+                    if mapped == "back" and picker.kind:
+                        if value == 0:
+                            picker.handle("back")
+                            dirty = True
+                        continue
                     # Leave on release so the resumed app never sees a stray Back.
-                    if value == 0 and (mapped == "back" or (mapped == "select" and tab == 1)
+                    if value == 0 and ((mapped == "back" and not picker.kind) or (mapped == "select" and tab == 1 and not picker.kind)
                                        or (mapped == "home" and time.monotonic() > can_close)):
                         running = False
                         if mapped == "select" and tab == 1 and options[game_selection][1]:
@@ -297,12 +360,17 @@ def panel(emulator, restore_play, session):
                         key = mapped
                 elif kind == 3 and code in HAT and value:
                     key = HAT[code][value > 0]
-                if options and key in ("prev_tab", "next_tab"):
+                if picker.kind:
+                    if key:
+                        picker.handle(key)
+                elif options and key in ("prev_tab", "next_tab"):
                     tab = (tab + (1 if key == "next_tab" else -1)) % 2
                 elif key in ("up", "down") and tab == 1:
                     game_selection = (game_selection + (-1 if key == "up" else 1)) % len(options)
                 elif key in ("up", "down") and tab == 0:
                     selection = (selection + (-1 if key == "up" else 1)) % len(CONTROLS)
+                elif key == "select" and tab == 0 and selection >= 4:
+                    picker.open(selection)
                 elif key in ("select", "left", "right") and tab == 0:
                     music_focus, action = quick_input(selection, music_focus, key)
                     if action and (job is None or job.poll() is not None):
@@ -320,7 +388,7 @@ def panel(emulator, restore_play, session):
                 next_sample = now + 1
                 dirty = True
             if dirty:
-                draw_panel(screen, tab, selection, cpu, emulator, options, game_selection, metadata, music_focus)
+                draw_panel(screen, tab, selection, cpu, emulator, options, game_selection, metadata, music_focus, picker)
                 if read_pixels(screen.renderer, None, format_id, pixels, stride) != 0:
                     raise RuntimeError(gfx.error())
                 # Composite just the panel. Keep the original app visible elsewhere.

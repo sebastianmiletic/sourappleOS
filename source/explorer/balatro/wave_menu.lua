@@ -13,7 +13,8 @@ local restartPending = false
 local choices = {'Resume', 'Balatro options', 'Mods', 'Quit game'}
 local musicFocus = 2
 local transport = {'previous', 'music', 'next'}
-local quick = {'Volume', 'Brightness', 'Low power', 'Music'}
+local quick = {'Volume', 'Brightness', 'Low power', 'Music', 'Wi-Fi', 'Bluetooth'}
+local picker, pickerIndex, pickerWorker
 local tabOrder = {quick = 1, pause = 2, mods = 2, catalogue = 2}
 local tabs = {'quick', 'pause'}
 local networkTask
@@ -94,6 +95,25 @@ end
 local function quoted(value)
     return "'" .. value:gsub("'", "'\\''") .. "'"
 end
+local function pickerRows()
+    local entries = {}
+    local file = io.open('/run/sourapple-quick/'..picker..'.tsv','r')
+    if file then
+        for line in file:lines() do
+            local key, title, status = line:match('^([^\t]+)\t([^\t]+)\t([^\t]+)$')
+            if key and key ~= 'settings' then entries[#entries+1] = {key,title,status} end
+        end
+        file:close()
+    end
+    return entries
+end
+local function pickerRun(action, key)
+    if pickerWorker and pickerWorker:isRunning() then return end
+    local code='os.execute((...))'
+    pickerWorker=love.thread.newThread(love.filesystem.newFileData(code,'sourapple-picker.lua'))
+    local command='env -u LD_PRELOAD -u LD_LIBRARY_PATH python3 /mnt/mmc/MUOS/theme/sourapple/explorer/connectivity.py '
+    pickerWorker:start(command..action..' '..picker..(key and (' '..quoted(key)) or ''))
+end
 local function run(command, name)
     if task and task:isRunning() then return end
     local line = 'python3 '..quoted(helper)..' '..quoted(command)..(name and (' '..quoted(name)) or '')
@@ -116,17 +136,32 @@ local function goBack()
     else active = false end
 end
 local function go(button)
+    if picker then
+        local rows = pickerRows()
+        if button == 'b' then picker = nil
+        elseif #rows > 0 then
+            pickerIndex = math.min(pickerIndex, #rows)
+            if button == 'dpup' then pickerIndex = (pickerIndex - 2) % #rows + 1
+            elseif button == 'dpdown' then pickerIndex = pickerIndex % #rows + 1
+            elseif button == 'a' then pickerRun('select', rows[pickerIndex][1]) end
+        end
+        return
+    end
     local list = rowValues()
     if button == 'leftshoulder' or button == 'rightshoulder' then
         local delta = button == 'leftshoulder' and -1 or 1
         tab, index = tabs[(tabOrder[tab] + delta - 1) % #tabs + 1], 1
     elseif (tab == 'quick') and (button == 'dpleft' or button == 'dpright') then
-        quickAction(button == 'dpleft' and 'left' or 'right', index)
+        if index <= 4 then quickAction(button == 'dpleft' and 'left' or 'right', index) end
     elseif button == 'dpup' then index = (index - 2) % #list + 1
     elseif button == 'dpdown' then index = index % #list + 1
     elseif button == 'b' then goBack()
     elseif button == 'a' then
-        if tab == 'quick' then quickAction('a', index)
+        if tab == 'quick' then
+            if index > 4 then
+                picker, pickerIndex = index == 5 and 'wifi' or 'bluetooth', 1
+                pickerRun('list')
+            else quickAction('a', index) end
         elseif tab == 'pause' then
             if index == 1 then active = false
             elseif index == 2 then
@@ -150,7 +185,7 @@ local function home()
     lastHome = now
     if now - firstTap <= .58 then
         firstTap = -10
-        active, tab, index = not active, 'quick', 1
+        active, tab, index, picker = not active, 'quick', 1, nil
         if active and (not networkTask or not networkTask:isRunning()) then
             networkTask=love.thread.newThread(love.filesystem.newFileData(
                 "os.execute('env -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/sh /mnt/mmc/MUOS/theme/sourapple/explorer/quick-status.sh')", 'wave-network.lua'))
@@ -274,10 +309,11 @@ function love.draw()
     if tab == 'quick' then
         for i,row in ipairs({
             {'wifi',telemetry.wifi ~= '' and telemetry.wifi or 'Offline'},
-            {'bluetooth',telemetry.bluetooth or ''},
+            {'bluetooth',telemetry.bluetooth ~= '' and telemetry.bluetooth or 'Bluetooth'},
             {'fps',love.timer.getFPS()..' FPS'},
         }) do
             local y=67+(i-1)*31
+            if i <= 2 and index == i + 4 then fill(18,y-3,338,29,{.18,.21,.29,1},7) end
             icon(row[1],24,y)
             text(row[2],60,y+4,16)
         end
@@ -334,8 +370,29 @@ function love.draw()
             g.printf(notice,23,382,329)
         end
     end
+    if picker then
+        fill(16,65,340,358,{.10,.12,.17,1},12)
+        icon(picker,30,75)
+        text(picker == 'wifi' and 'Wi-Fi networks' or 'Bluetooth devices',63,76,17)
+        local rows = pickerRows()
+        if #rows == 0 then
+            local busy = pickerWorker and pickerWorker:isRunning()
+            text(busy and 'Checking…' or picker == 'wifi' and 'No saved Wi-Fi networks' or 'No paired devices',
+                 38,122,16)
+        end
+        local first = math.max(1,math.min(pickerIndex-4,#rows-5))
+        for row=first,math.min(first+5,#rows) do
+            local y=112+(row-first)*49
+            if row==pickerIndex then fill(26,y,320,46,{.18,.21,.29,1},7) end
+            g.setScissor(36*w/640,y*h/480,296*w/640,48*h/480)
+            text(rows[row][2],36,y+2,16)
+            text(rows[row][3],36,y+23,14,{.56,.61,.72,1})
+            g.setScissor()
+        end
+    end
     local hint = tab == 'quick' and index == 4 and 'Left / Right Choose    A Select    B Back'
         or 'L/R Tabs    A Select    B Back'
+    if picker then hint='D-pad Navigate    A Select    B Back' end
     text(hint,20,447,14,{.70,.74,.83})
     g.pop()
 end

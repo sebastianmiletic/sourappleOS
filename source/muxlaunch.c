@@ -188,11 +188,20 @@ static void list_nav_next(const int steps) {
 
 static lv_obj_t *status_panel;
 static lv_obj_t *quick_value[13];
-static lv_obj_t *quick_action_cards[5], *quick_music_buttons[3];
+static lv_obj_t *quick_action_cards[6], *quick_music_buttons[3];
 static lv_obj_t *quick_sliders[2];
 static lv_obj_t *quick_gauges[8];
 static lv_obj_t *quick_page, *quick_clock, *quick_battery, *quick_track;
 static lv_obj_t *quick_play, *quick_pause, *quick_progress, *quick_elapsed, *quick_duration, *quick_hint;
+static lv_obj_t *quick_picker, *quick_choice_card[6], *quick_choice_label[6], *quick_choice_detail[6];
+static int quick_choice, quick_choice_count;
+static const char *quick_picker_kind;
+static pid_t quick_picker_task;
+static char quick_choice_key[32][96], quick_choice_name[32][96], quick_choice_status[32][48];
+static void quick_picker_render(void);
+static void quick_picker_open(const char *kind);
+static void quick_picker_close(void);
+static void quick_picker_select(void);
 static char quick_text[13][96];
 static uint32_t quick_color[13];
 static int quick_selection, quick_music_focus;
@@ -315,6 +324,8 @@ static void quick_update_music(void) {
 }
 
 static void status_refresh(lv_timer_t *timer __attribute__((unused))) {
+    if (quick_picker_task > 0 && waitpid(quick_picker_task, NULL, WNOHANG) != 0) quick_picker_task = 0;
+    if (quick_picker) quick_picker_render();
     if (quick_network_task > 0 && waitpid(quick_network_task, NULL, WNOHANG) != 0) quick_network_task = 0;
     if (!quick_network_task && quick_network_counter++ % 4 == 0) {
         char script[MAX_BUFFER_SIZE];
@@ -344,7 +355,7 @@ static void status_refresh(lv_timer_t *timer __attribute__((unused))) {
     const uint32_t silver = 0xdce0eb;
     char state[64];
     quick_value_set(0, online ? wifi : "Offline", online ? 0xa5d4c1 : 0x959bad);
-    quick_value_set(1, bt, 0xa8b6dd);
+    quick_value_set(1, bt[0] ? bt : "Bluetooth", 0xa8b6dd);
     quick_numeric(2, battery, "%", battery <= 20 ? 0xff9a9f : silver);
     if (temp >= 0) snprintf(state, sizeof(state), "%ld °C", temp);
     else snprintf(state, sizeof(state), "—");
@@ -376,6 +387,7 @@ static void status_refresh(lv_timer_t *timer __attribute__((unused))) {
 
 static void status_close(void) {
     if (!status_panel) return;
+    quick_picker_close();
     lv_timer_del(status_timer);
     status_timer = NULL;
     lv_obj_del(status_panel);
@@ -383,10 +395,15 @@ static void status_close(void) {
 }
 
 static void quick_select(int delta) {
-    quick_selection = (quick_selection + delta + 5) % 5;
+    if (quick_picker) {
+        if (quick_choice_count) quick_choice = (quick_choice + delta + quick_choice_count) % quick_choice_count;
+        quick_picker_render();
+        return;
+    }
+    quick_selection = (quick_selection + delta + 6) % 6;
     lv_label_set_text(quick_hint, quick_selection == 3 ? "Left / Right Choose    A Select    B Back"
                                                       : "D-pad Adjust    A Select    B Back");
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 6; ++i) {
         const int active = i == quick_selection;
         lv_obj_set_style_bg_opa(quick_action_cards[i], active ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_opa(quick_action_cards[i], active ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
@@ -398,6 +415,10 @@ static void quick_select(int delta) {
 }
 
 static void quick_apply(int delta) {
+    if (quick_picker) {
+        if (delta == 0) quick_picker_select();
+        return;
+    }
     const char *action = NULL;
     if (quick_selection == 0) action = delta < 0 ? "volume-down" : delta > 0 ? "volume-up" : "mute";
     else if (quick_selection == 1 && delta) action = delta < 0 ? "brightness-down" : "brightness-up";
@@ -412,10 +433,8 @@ static void quick_apply(int delta) {
         }
         action = transport[quick_music_focus];
     }
-    else if (quick_selection == 4 && delta == 0) {
-        status_close();
-        load_mux("net_profile");
-        mux_input_stop();
+    else if (quick_selection >= 4 && delta == 0) {
+        quick_picker_open(quick_selection == 4 ? "wifi" : "bluetooth");
         return;
     }
     if (quick_task > 0 && waitpid(quick_task, NULL, WNOHANG) != 0) quick_task = 0;
@@ -486,6 +505,88 @@ static void quick_focus_style(lv_obj_t *obj) {
     lv_obj_set_style_border_width(obj, 1, 0);
 }
 
+static void quick_picker_run(const char *action, const char *key) {
+    if (quick_picker_task > 0 && waitpid(quick_picker_task, NULL, WNOHANG) == 0) return;
+    char script[MAX_BUFFER_SIZE];
+    snprintf(script, sizeof(script), "%s/explorer/connectivity.py", theme_base);
+    quick_picker_task = fork();
+    if (!quick_picker_task) {
+        unsetenv("LD_PRELOAD");
+        execlp("python3", "python3", script, action, quick_picker_kind, key, (char *) NULL);
+        _exit(127);
+    }
+}
+
+static void quick_picker_render(void) {
+    char path[96], line[264];
+    snprintf(path, sizeof(path), "/run/sourapple-quick/%s.tsv", quick_picker_kind);
+    FILE *rows = fopen(path, "r");
+    quick_choice_count = 0;
+    if (rows) {
+        while (quick_choice_count < 32 && fgets(line, sizeof(line), rows)) {
+            const int i = quick_choice_count;
+            if (sscanf(line, "%95[^\t]\t%95[^\t]\t%47[^\n]", quick_choice_key[i],
+                       quick_choice_name[i], quick_choice_status[i]) == 3) ++quick_choice_count;
+        }
+        fclose(rows);
+    }
+    if (quick_choice >= quick_choice_count) quick_choice = quick_choice_count ? quick_choice_count - 1 : 0;
+    int first = quick_choice > 4 ? quick_choice - 4 : 0;
+    for (int i = 0; i < 6; ++i) {
+        const int row = i + first;
+        const int valid = row < quick_choice_count;
+        const char *name = valid ? quick_choice_name[row] :
+            i == 0 ? (quick_picker_task > 0 ? "Checking…" : "No paired devices") : "";
+        const char *detail = valid ? quick_choice_status[row] : "";
+        if (strcmp(lv_label_get_text(quick_choice_label[i]), name)) lv_label_set_text(quick_choice_label[i], name);
+        if (strcmp(lv_label_get_text(quick_choice_detail[i]), detail)) lv_label_set_text(quick_choice_detail[i], detail);
+        lv_obj_set_style_bg_opa(quick_choice_card[i], valid && row == quick_choice ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_opa(quick_choice_card[i], valid && row == quick_choice ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    }
+}
+
+static void quick_picker_open(const char *kind) {
+    quick_picker_kind = kind;
+    quick_choice = 0;
+    quick_picker = quick_box(status_panel, 16, 65, 340, 358);
+    lv_obj_set_style_radius(quick_picker, 12, 0);
+    lv_obj_set_style_bg_color(quick_picker, lv_color_hex(0x191e2b), 0);
+    lv_obj_set_style_bg_opa(quick_picker, LV_OPA_COVER, 0);
+    quick_icon(quick_picker, 14, 10, kind, 180);
+    quick_label(quick_picker, 45, 12, strcmp(kind, "wifi") == 0 ? "Wi-Fi networks" : "Bluetooth devices");
+    for (int i = 0; i < 6; ++i) {
+        lv_obj_t *card = quick_choice_card[i] = quick_box(quick_picker, 10, 47 + i * 49, 320, 46);
+        quick_focus_style(card);
+        quick_choice_label[i] = quick_label(card, 10, 2, "");
+        lv_obj_set_width(quick_choice_label[i], 298);
+        lv_label_set_long_mode(quick_choice_label[i], LV_LABEL_LONG_DOT);
+        quick_choice_detail[i] = quick_label(card, 10, 23, "");
+        lv_obj_set_style_text_color(quick_choice_detail[i], lv_color_hex(0x8e9ab5), 0);
+    }
+    lv_label_set_text(quick_hint, "D-pad Navigate    A Select    B Back");
+    quick_picker_run("list", NULL);
+    quick_picker_render();
+}
+
+static void quick_picker_close(void) {
+    if (!quick_picker) return;
+    lv_obj_del(quick_picker);
+    quick_picker = NULL;
+    quick_select(0);
+}
+
+static void quick_picker_select(void) {
+    if (!quick_choice_count) return;
+    const char *key = quick_choice_key[quick_choice];
+    if (strcmp(key, "settings") == 0) {
+        status_close();
+        load_mux("net_profile");
+        mux_input_stop();
+        return;
+    }
+    quick_picker_run("select", key);
+}
+
 static void status_open(void) {
     static const char *const icons[] = {"wifi", "bluetooth", "battery", "cpu", "gpu", "ram", "fps"};
     static const int rows[] = {66, 95, 0, 131, 159, 187};
@@ -511,6 +612,8 @@ static void status_open(void) {
     quick_rule(status_panel, 433);
     quick_action_cards[4] = quick_box(quick_page, 18, 61, 340, 29);
     quick_focus_style(quick_action_cards[4]);
+    quick_action_cards[5] = quick_box(quick_page, 18, 91, 340, 29);
+    quick_focus_style(quick_action_cards[5]);
     quick_hint = quick_label(status_panel, 20, 447, "D-pad Adjust    A Select    B Back");
     for (int i = 0; i < 6; ++i) {
         if (i == 2) continue;
@@ -737,6 +840,7 @@ static void handle_a(void) {
 
 static void handle_b(void) {
     if (status_panel) {
+        if (quick_picker) { quick_picker_close(); return; }
         status_close();
         return;
     }

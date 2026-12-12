@@ -62,6 +62,7 @@ class Browser:
         self.status_selection = 0
         self.music_focus = 1
         self.status_task = None
+        self.status_picker = None
         self.status_data = 0
         self.previous_cpu = gfx.cpu_sample()
         self.next_refresh = 0
@@ -379,7 +380,7 @@ class Browser:
             if self.status_task is None or self.status_task.poll() is not None:
                 self.status_task = subprocess.Popen(["/bin/sh", str(ROOT / "quick-status.sh")])
         import_module("game-panel").draw_panel(self.screen, 0, self.status_selection, self.status_data, "Explore",
-                                         music_focus=self.music_focus)
+                                         music_focus=self.music_focus, picker=self.status_picker)
 
     def draw(self):
         d = self.screen
@@ -414,6 +415,7 @@ class Browser:
         if key == "home":
             if self.home_deadline is not None:
                 self.status = not self.status
+                self.status_picker = None
                 self.transition_started = 0
                 self.next_refresh = 0
                 self.home_deadline = None
@@ -422,10 +424,16 @@ class Browser:
             return True
         self.home_deadline = None
         if self.status:
-            if key == "back":
+            panel = import_module("game-panel")
+            if self.status_picker and self.status_picker.kind:
+                self.status_picker.handle(key)
+            elif key == "back":
                 self.status = False
             elif key in ("up", "down"):
-                self.status_selection = (self.status_selection + (-1 if key == "up" else 1)) % 4
+                self.status_selection = (self.status_selection + (-1 if key == "up" else 1)) % len(panel.CONTROLS)
+            elif key == "select" and self.status_selection >= 4:
+                self.status_picker = panel.ConnectivityPicker()
+                self.status_picker.open(self.status_selection)
             elif key in ("left", "right", "select"):
                 self.music_focus, command = import_module("game-panel").quick_input(
                     self.status_selection, self.music_focus, key)

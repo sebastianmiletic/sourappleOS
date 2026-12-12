@@ -14,6 +14,23 @@ DIRECTORY = Path("/mnt/mmc/PHOTOS")
 SYSTEM = Path("/sys/class/graphics/fb0")
 EVENT = struct.Struct("@llHHi")
 VOLUME_NOTICE = Path("/run/sourapple-volume")
+SAVER_MARKER = Path("/run/sourapple-manual-saver")
+IDLE_MARKER = Path("/run/muos/is_idle")
+INPUT_ACTIVITY = Path("/run/muinput/local_activity")
+
+
+def wake_saver():
+    if not IDLE_MARKER.exists():
+        return
+    try:
+        fd = os.open("/run/muos/hotkey", os.O_WRONLY | os.O_NONBLOCK)
+        try:
+            os.write(fd, b"SOUR_SAVER_WAKE\n")
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+
 DIGITS = ("75557", "26227", "71747", "71717", "55711", "74717", "74757", "71111", "75757", "75717")
 
 
@@ -238,6 +255,12 @@ def monitor_buttons():
         if not nodes:
             nodes = controllers()
         timeout = indicator.update()
+        try:
+            entered = SAVER_MARKER.stat().st_mtime_ns
+            if INPUT_ACTIVITY.stat().st_mtime_ns > entered:
+                wake_saver()
+        except OSError:
+            pass
         for fd in select.select(list(nodes), [], [], timeout)[0]:
             try:
                 data = os.read(fd, EVENT.size * 64)
@@ -248,6 +271,8 @@ def monitor_buttons():
                 del nodes[fd]
                 continue
             for _, _, kind, key, value in EVENT.iter_unpack(data):
+                if (kind == 1 and value == 1) or (kind == 3 and key in (16, 17) and value):
+                    wake_saver()
                 if nodes[fd].feed(kind, key, value):
                     trigger_capture()
 
