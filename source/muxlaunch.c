@@ -380,6 +380,9 @@ static void status_close(void) {
     status_timer = NULL;
     lv_obj_del(status_panel);
     status_panel = NULL;
+    lv_obj_add_flag(ui_pnl_progress_volume, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_state(ui_pnl_progress_volume, LV_STATE_USER_4);
+    lv_obj_remove_local_style_prop(ui_pnl_progress_volume, LV_STYLE_OPA, LV_PART_MAIN | LV_STATE_USER_4);
 }
 
 static void quick_select(int delta) {
@@ -487,6 +490,9 @@ static void quick_focus_style(lv_obj_t *obj) {
 }
 
 static void status_open(void) {
+    // Firmware volume updates can reveal its progress object during a quick adjustment.
+    lv_obj_set_style_opa(ui_pnl_progress_volume, LV_OPA_TRANSP, LV_PART_MAIN | LV_STATE_USER_4);
+    lv_obj_add_state(ui_pnl_progress_volume, LV_STATE_USER_4);
     static const char *const icons[] = {"wifi", "bluetooth", "battery", "cpu", "gpu", "ram", "fps"};
     static const int rows[] = {66, 95, 0, 131, 159, 187};
     static const char *const settings[] = {"Volume", "Brightness", "Low power"};
