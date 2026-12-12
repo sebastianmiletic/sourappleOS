@@ -418,6 +418,7 @@ static void quick_apply(int delta) {
         mux_input_stop();
         return;
     }
+    if (quick_task > 0 && waitpid(quick_task, NULL, WNOHANG) != 0) quick_task = 0;
     if (!action || quick_task > 0) return;
     char path[MAX_BUFFER_SIZE];
     snprintf(path, sizeof(path), "%s/explorer/wave-controls.sh", theme_base);

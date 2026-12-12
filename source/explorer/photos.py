@@ -13,7 +13,141 @@ from pathlib import Path
 DIRECTORY = Path("/mnt/mmc/PHOTOS")
 SYSTEM = Path("/sys/class/graphics/fb0")
 EVENT = struct.Struct("@llHHi")
-VOLUME = {114, 115}
+VOLUME_NOTICE = Path("/run/sourapple-volume")
+DIGITS = ("75557", "26227", "71747", "71717", "55711", "74717", "74757", "71111", "75757", "75717")
+
+
+class ScreenshotChord:
+    def __init__(self):
+        self.pressed = {}
+        self.armed = True
+
+    def feed(self, kind, code, value):
+        if kind == 0 and code == 3:  # SYN_DROPPED
+            self.pressed.clear()
+            self.armed = True
+            return False
+        if kind == 3 and code == 17:
+            key, down = "up", value < 0
+        elif kind == 1 and code in (307, 544) and value != 2:
+            key, down = ("x" if code == 307 else "up"), bool(value)
+        else:
+            return False
+        if not down:
+            self.pressed.pop(key, None)
+            if not self.pressed:
+                self.armed = True
+            return False
+        now = time.monotonic()
+        self.pressed.setdefault(key, now)
+        if self.armed and len(self.pressed) == 2 and now - min(self.pressed.values()) <= .25:
+            self.armed = False
+            return True
+        return False
+
+
+def trigger_capture():
+    subprocess.Popen([sys.executable, __file__, "--capture"], stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, close_fds=True)
+
+
+class VolumeIndicator:
+    width, height = 160, 44
+
+    def __init__(self):
+        self.last = None
+        self.frame = None
+        self.region = {}
+        self.until = 0
+
+    def render(self, percent, muted, bits):
+        width, height = self.width, self.height
+        def pixel(rgb):
+            r, g, b = rgb
+            return bytes((b, g, r, 255)) if bits == 32 else struct.pack(
+                "<H", ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3))
+        background = pixel((22, 26, 33))
+        light = pixel((237, 240, 247))
+        accent = pixel((175, 226, 182))
+        shade = pixel((63, 73, 90))
+        step = len(background)
+        rows = [bytearray(background * width) for _ in range(height)]
+
+        def box(x, y, w, h, color):
+            for row in rows[y:y + h]:
+                row[x * step:(x + w) * step] = color * w
+
+        # Speaker silhouette and an X while muted.
+        box(13, 13, 5, 7, light)
+        for col in range(5):
+            box(18 + col, 12 - col, 1, 9 + 2 * col, light)
+        for index in range(6):
+            box(27 + index, 13 + index, 1, 1, light)
+            if muted:
+                box(32 - index, 13 + index, 1, 1, light)
+        for index, digit in enumerate(str(percent)):
+            for y, mask in enumerate(DIGITS[int(digit)]):
+                for x in range(3):
+                    if int(mask) & (4 >> x):
+                        box(116 + index * 8 + x * 2, 11 + y * 2, 2, 2, light)
+        tail = 116 + len(str(percent)) * 8
+        for x, y in ((0, 11), (5, 19), (5, 12), (4, 14), (3, 16), (2, 18)):
+            box(tail + x, y, 2, 2, light)
+        box(13, 30, 134, 4, shade)
+        if percent and not muted:
+            box(13, 30, max(1, round(percent * 1.34)), 4, accent)
+        return tuple(map(bytes, rows))
+
+    def paint(self, state=None):
+        if state is None and not self.region:
+            return
+        try:
+            stride = int((SYSTEM / "stride").read_text())
+            bits = int((SYSTEM / "bits_per_pixel").read_text())
+            x, y = map(int, (SYSTEM / "pan").read_text().split(","))
+            if bits not in (16, 32) or (x + 624) * (bits // 8) > stride:
+                return
+            fd = os.open("/dev/fb0", os.O_RDWR)
+            try:
+                if self.frame is None or self.frame[:2] != (state, bits):
+                    self.frame = (state, bits, self.render(*state, bits) if state else ())
+                old = self.region
+                self.region = {}
+                for row, overlay in enumerate(self.frame[2]):
+                    offset = (y + 19 + row) * stride + (x + 464) * (bits // 8)
+                    current = os.pread(fd, len(overlay), offset)
+                    if len(current) != len(overlay):
+                        continue
+                    previous = old.pop((bits, stride, offset), None)
+                    # An active renderer can overwrite the indicator between frames.
+                    # Preserve its newest pixels for the eventual restoration.
+                    original = previous[1] if previous and current == previous[0] else current
+                    if current != overlay:
+                        os.pwrite(fd, overlay, offset)
+                    self.region[bits, stride, offset] = (overlay, original)
+                for (old_bits, old_stride, offset), (overlay, original) in old.items():
+                    if old_bits == bits and old_stride == stride and os.pread(fd, len(overlay), offset) == overlay:
+                        os.pwrite(fd, original, offset)
+            finally:
+                os.close(fd)
+        except (OSError, ValueError):
+            self.region.clear()
+
+    def update(self):
+        state = None
+        try:
+            timestamp = VOLUME_NOTICE.stat().st_mtime_ns
+            if timestamp != self.last:
+                self.last = timestamp
+                self.until = time.monotonic() + 1.3
+            if time.monotonic() < self.until:
+                level, muted = map(int, VOLUME_NOTICE.read_text().split())
+                state = (max(0, min(100, level)), bool(muted))
+        except (OSError, ValueError):
+            pass
+        self.paint(state)
+        return .04 if state else .12
+
 
 
 def capture():
@@ -85,34 +219,36 @@ def monitor_buttons():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         return
-    nodes = []
-    for node in Path("/sys/class/input").glob("event*"):
-        try:
-            words = (node / "device/capabilities/key").read_text().split()
-            mask = sum(int(word, 16) << (64 * index) for index, word in enumerate(reversed(words)))
-            if any(mask & (1 << key) for key in VOLUME):
-                nodes.append(os.open("/dev/input/" + node.name, os.O_RDONLY | os.O_NONBLOCK))
-        except OSError:
-            continue
-    if not nodes:
-        return
+    def controllers():
+        nodes = {}
+        for node in Path("/sys/class/input").glob("event*"):
+            try:
+                if (node / "device/name").read_text().strip() == "muOS-Keys":
+                    fd = os.open("/dev/input/" + node.name, os.O_RDONLY | os.O_NONBLOCK)
+                    nodes[fd] = ScreenshotChord()
+            except OSError:
+                continue
+        return nodes
+
     signal.signal(signal.SIGCHLD, signal.SIG_IGN)
-    pressed = set()
-    armed = True
+    nodes = {}
+    indicator = VolumeIndicator()
     while True:
-        for fd in select.select(nodes, [], [])[0]:
-            for _, _, kind, key, value in EVENT.iter_unpack(os.read(fd, EVENT.size * 64)):
-                if kind != 1 or key not in VOLUME:
-                    continue
-                if value == 0:
-                    pressed.discard(key)
-                    armed = not pressed
-                elif value == 1:
-                    pressed.add(key)
-                if armed and pressed == VOLUME:
-                    armed = False
-                    subprocess.Popen([sys.executable, __file__, "--capture"], stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.DEVNULL, close_fds=True)
+        if not nodes:
+            nodes = controllers()
+        timeout = indicator.update()
+        for fd in select.select(list(nodes), [], [], timeout)[0]:
+            try:
+                data = os.read(fd, EVENT.size * 64)
+                if not data:
+                    raise OSError("Controller disconnected")
+            except OSError:
+                os.close(fd)
+                del nodes[fd]
+                continue
+            for _, _, kind, key, value in EVENT.iter_unpack(data):
+                if nodes[fd].feed(kind, key, value):
+                    trigger_capture()
 
 
 class Photos:
@@ -154,14 +290,14 @@ class Photos:
             return
         d.text("Photos", 24, 22, 26)
         if not self.images:
-            d.text("Press both volume buttons to take a screenshot.", 24, 118, 17)
+            d.text("No screenshots yet.", 24, 118, 17)
         first = (self.index // 9) * 9
         for i, path in enumerate(self.images[first:first + 9]):
             row, col = divmod(i, 3)
             x, y = 24 + col * 199, 73 + row * 115
             d.box(x, y, 191, 107, (110, 125, 165) if first + i == self.index else (39, 47, 65))
             d.image(path, x + 3, y + 3, 185, 101)
-        d.text("A View    X Refresh    B Back", 24, 446, 15)
+        d.text("A View    X Refresh    Up + X Screenshot    B Back", 24, 446, 15)
 
 
 if __name__ == "__main__":

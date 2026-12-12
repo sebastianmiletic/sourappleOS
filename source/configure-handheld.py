@@ -156,6 +156,37 @@ if hotkey.is_file():
     if original.count(short) == 1:
         update(hotkey, original.replace(short, gesture))
 
+# The physical buttons and sidebar share the stock volume lock and output routing.
+audio = Path("/opt/muos/script/device/audio.sh")
+if audio.is_file():
+    original = audio.read_text()
+    # The stock helper's second argument is "unmute", not "is muted".
+    original = original.replace('		MUTED=${STATE#* }\n', '').replace('		MUTED=1\n', '')
+    original = original.replace('SET_CURRENT $((CUR + $1)) "$MUTED"', 'SET_CURRENT "$((CUR + $1))" 0')
+    if "# SourApple volume notification" not in original:
+        anchor = 'case "$1" in\n'
+        notification = """# SourApple volume notification
+SOUR_VOLUME_NOTICE() {
+    [ "$(GET_VAR config theme/active)" = sourapple ] || return 0
+    SOUR_STATE=$(GET_STATE)
+    [ -n "$SOUR_STATE" ] || return 0
+    printf '%s\\n' "$SOUR_STATE" >/run/sourapple-volume.next
+    mv -f /run/sourapple-volume.next /run/sourapple-volume
+}
+"""
+        cases = """case "$1" in
+    SOUR_U) INC=5; STEP_CURRENT "$INC"; SOUR_VOLUME_NOTICE ;;
+    SOUR_D) INC=5; STEP_CURRENT "-$INC"; SOUR_VOLUME_NOTICE ;;
+    SOUR_MUTE)
+        wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle
+        SOUR_VOLUME_NOTICE
+        ;;
+"""
+        original = original.replace(anchor, notification + cases, 1)
+        original = original.replace('U) STEP_CURRENT "$INC" ;;', 'U) STEP_CURRENT "$INC"; SOUR_VOLUME_NOTICE ;;', 1)
+        original = original.replace('D) STEP_CURRENT "-$INC" ;;', 'D) STEP_CURRENT "-$INC"; SOUR_VOLUME_NOTICE ;;', 1)
+    update(audio, original)
+
 # F1 2009 (ULUS-10449) can drop an occasional render frame instead of
 # slowing PSP timing and audio. Leave an existing per-game profile in place.
 psp_system = Path("/opt/muos/share/emulator/ppsspp/.config/ppsspp/PSP/SYSTEM")

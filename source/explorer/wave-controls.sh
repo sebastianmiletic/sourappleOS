@@ -4,15 +4,13 @@ set -eu
 
 case "$1" in
   volume-up|volume-down|mute)
-    v=$(GET_ACTIVE_AUDIO_VOLUME)
+    export XDG_RUNTIME_DIR=/run PIPEWIRE_RUNTIME_DIR=/run
     case "$1" in
-      volume-up) v=$((v+5));;
-      volume-down) v=$((v-5));;
-      mute) if [ "$v" -gt 0 ]; then printf '%s\n' "$v" >/run/waveos-volume; v=0; else v=$(cat /run/waveos-volume 2>/dev/null || printf 35); fi;;
+      volume-up) set -- SOUR_U ;;
+      volume-down) set -- SOUR_D ;;
+      mute) set -- SOUR_MUTE ;;
     esac
-    [ "$v" -gt 100 ] && v=100
-    [ "$v" -lt 0 ] && v=0
-    exec /opt/muos/script/device/audio.sh "$v"
+    exec /opt/muos/script/device/audio.sh "$1"
     ;;
   brightness-up|brightness-down)
     current=$(GET_VAR config settings/general/brightness)

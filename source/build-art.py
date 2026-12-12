@@ -36,7 +36,8 @@ boot_path = theme / "640x480/image/bootlogo.bmp"
 boot_path.parent.mkdir(parents=True, exist_ok=True)
 boot.save(boot_path)
 palette = "#c7ccdb"
-for name in ("home", "settings", "clock", "title", "empty", "play", "pause", "previous", "next"):
+for name in ("home", "settings", "clock", "title", "empty", "play", "pause", "previous", "next",
+             "song", "playlist", "search", "add", "download"):
     image = Image.new("RGBA", (32, 32))
     pen = ImageDraw.Draw(image)
     if name == "home":
@@ -65,28 +66,36 @@ for name in ("home", "settings", "clock", "title", "empty", "play", "pause", "pr
     elif name == "next":
         pen.rectangle((24, 7, 27, 25), fill=palette)
         pen.polygon(((7, 7), (22, 16), (7, 25)), fill=palette)
+    elif name == "song":
+        pen.line((13, 22, 13, 8, 24, 5, 24, 19), fill=palette, width=3)
+        pen.ellipse((6, 19, 15, 26), fill=palette)
+        pen.ellipse((17, 16, 26, 23), fill=palette)
+    elif name == "playlist":
+        for y in (8, 15, 22):
+            pen.rounded_rectangle((4, y, 19 if y == 22 else 27, y + 2), 1, fill=palette)
+        pen.ellipse((21, 20, 28, 27), fill=palette)
+    elif name == "search":
+        pen.ellipse((5, 5, 21, 21), outline=palette, width=3)
+        pen.line((19, 19, 27, 27), fill=palette, width=3)
+    elif name == "add":
+        pen.line((7, 16, 25, 16), fill=palette, width=3)
+        pen.line((16, 7, 16, 25), fill=palette, width=3)
+    elif name == "download":
+        pen.line((16, 4, 16, 21), fill=palette, width=3)
+        pen.line((9, 15, 16, 22, 23, 15), fill=palette, width=3)
+        pen.line((6, 27, 26, 27), fill=palette, width=2)
     else:
         pen.polygon([(11,6),(26,16),(11,26)], fill=palette)
     image.save(icons / (name+".png"))
 
 # Shared artwork for the app tiles and their compact UI glyphs.
-app_glyphs = {}
-for name in ("music", "photos"):
-    glyph = Image.new("RGBA", (160, 160))
-    draw = ImageDraw.Draw(glyph)
-    if name == "music":
-        draw.ellipse((12, 12, 148, 148), fill="#23283e", outline="#d5d0ff", width=5)
-        for inset in (24, 36):
-            draw.arc((inset, inset, 160 - inset, 160 - inset), 195, 278, fill="#7a78a4", width=3)
-            draw.arc((inset, inset, 160 - inset, 160 - inset), 14, 94, fill="#7a78a4", width=3)
-        draw.ellipse((58, 58, 102, 102), fill="#c1b8f4")
-        draw.ellipse((76, 76, 84, 84), fill="#23283e")
-    else:
-        draw.rounded_rectangle((18, 42, 142, 126), 14, fill="#183644", outline="#dceaf1", width=6)
-        draw.rounded_rectangle((49, 28, 91, 49), 5, fill="#dceaf1")
-        draw.ellipse((56, 59, 111, 114), outline="#dceaf1", width=7)
-        draw.ellipse((121, 57, 128, 64), fill="#a7d3de")
-    app_glyphs[name] = glyph
+camera = Image.new("RGBA", (160, 160))
+draw = ImageDraw.Draw(camera)
+draw.rounded_rectangle((18, 42, 142, 126), 14, fill="#183644", outline="#dceaf1", width=6)
+draw.rounded_rectangle((49, 28, 91, 49), 5, fill="#dceaf1")
+draw.ellipse((56, 59, 111, 114), outline="#dceaf1", width=7)
+draw.ellipse((121, 57, 128, 64), fill="#a7d3de")
+app_glyphs = {"photos": camera}
 
 # A compact, legible four-state signal indicator for the customizable Home header.
 for bars in range(4):
@@ -230,9 +239,13 @@ for name, photo, title, subtitle in tile_art:
             oval((-37, -48, 43, 33))
             oval((15, -19, 66, 37))
             draw.rectangle((x - round(34 * scale), y, x + round(40 * scale), y + round(37 * scale)), fill=cloud)
+        elif name == "music":
+            frame = ImageOps.colorize(Image.linear_gradient("L"), "#101813", "#27372f").resize((width, art_height))
+            size = round(min(width, art_height) * .52)
+            glyph = ImageOps.contain(apple, (size, size), Image.Resampling.NEAREST)
+            frame.paste(glyph, ((width - glyph.width) // 2, (art_height - glyph.height) // 2), glyph)
         else:
-            lo, hi = ("#171b35", "#504a80") if name == "music" else ("#101e2c", "#356273")
-            frame = ImageOps.colorize(Image.linear_gradient("L"), lo, hi).resize((width, art_height))
+            frame = ImageOps.colorize(Image.linear_gradient("L"), "#101e2c", "#356273").resize((width, art_height))
             if name in app_glyphs:
                 size = round(width * .62)
                 glyph = app_glyphs[name].resize((size, size), Image.Resampling.LANCZOS)

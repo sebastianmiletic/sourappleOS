@@ -267,6 +267,8 @@ def panel(emulator, restore_play, session):
         options.append(("Quit app", "exit"))
     tab = selection = game_selection = 0
     music_focus = 1
+    from photos import ScreenshotChord, trigger_capture
+    screenshot = ScreenshotChord()
     running = dirty = True
     job = network_job = None
     network_refresh = 0
@@ -279,6 +281,8 @@ def panel(emulator, restore_play, session):
             ready = select.select([controller.fd], [], [], .06)[0]
             data = os.read(controller.fd, controller.event.size * 32) if ready else b""
             for _, _, kind, code, value in controller.event.iter_unpack(data):
+                if screenshot.feed(kind, code, value):
+                    trigger_capture()
                 key = None
                 if kind == 1:
                     mapped = BUTTONS.get(code)
