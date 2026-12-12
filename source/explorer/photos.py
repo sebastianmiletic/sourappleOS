@@ -52,7 +52,7 @@ def trigger_capture():
 
 
 class VolumeIndicator:
-    left, top = 16, 19
+    left, top = 464, 19
     width, height = 160, 44
 
     def __init__(self):
