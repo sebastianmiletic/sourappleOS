@@ -52,6 +52,7 @@ def trigger_capture():
 
 
 class VolumeIndicator:
+    left, top = 16, 19
     width, height = 160, 44
 
     def __init__(self):
@@ -105,7 +106,7 @@ class VolumeIndicator:
             stride = int((SYSTEM / "stride").read_text())
             bits = int((SYSTEM / "bits_per_pixel").read_text())
             x, y = map(int, (SYSTEM / "pan").read_text().split(","))
-            if bits not in (16, 32) or (x + 624) * (bits // 8) > stride:
+            if bits not in (16, 32) or (x + self.left + self.width) * (bits // 8) > stride:
                 return
             fd = os.open("/dev/fb0", os.O_RDWR)
             try:
@@ -114,7 +115,7 @@ class VolumeIndicator:
                 old = self.region
                 self.region = {}
                 for row, overlay in enumerate(self.frame[2]):
-                    offset = (y + 19 + row) * stride + (x + 464) * (bits // 8)
+                    offset = (y + self.top + row) * stride + (x + self.left) * (bits // 8)
                     current = os.pread(fd, len(overlay), offset)
                     if len(current) != len(overlay):
                         continue
