@@ -256,7 +256,7 @@ tile_art = (
     ("music", None, "SourApple Music", "Offline songs and playlists"),
     ("photos", None, "Photos", "Handheld screenshots"),
     ("pin-app", None, "", "Application"),
-    ("pin-youtube", None, "", "Watch videos"),
+    ("pin-youtube", None, "YouTube", "Watch videos"),
     ("pin-game", None, "", "Game"),
 )
 for name, photo, title, subtitle in tile_art:

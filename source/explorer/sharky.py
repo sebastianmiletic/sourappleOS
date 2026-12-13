@@ -6,7 +6,7 @@ from pathlib import Path
 from statistics import median
 
 from home_pins import atomic
-from icarus_usb import Diagnostics
+from icarus_usb import COMMANDS, Diagnostics
 
 BG = (10, 12, 16)
 SURFACE = (18, 21, 28)
@@ -21,7 +21,10 @@ MENU = (
     ("Wi-Fi", "Access points, channels and signal strength", GREEN, "RF"),
     ("Bluetooth", "BLE observations and signal strength", CYAN, "BT"),
     ("Console", "Serial diagnostics and export", (181, 123, 255), ">_"),
+    ("Help", "Commands and hardware requirements", (174, 190, 223), "?"),
 )
+CONSOLE, HELP = 3, 4
+COMMAND_NAMES = tuple(COMMANDS)
 RADIOS = {1: "wifi", 2: "ble"}
 REPORT_DIR = Path("/mnt/mmc/MUOS/diagnostics")
 
@@ -45,6 +48,9 @@ class Sharky:
         self.scroll = 0
         self.channels = False
         self.notice = ""
+        self.command_index = 0
+        self.command_picker = False
+        self.help_from_console = False
 
     def animating(self):
         return self.diagnostics.state is not self.last_state
@@ -57,6 +63,8 @@ class Sharky:
         state = self.diagnostics.state
         if key == "home" or (key == "back" and self.page is None):
             return False
+        if self.page in (CONSOLE, HELP) and self.handle_console(key):
+            return True
         if key in ("start", "back"):
             self.diagnostics.stop_scan()
             self.page = None
@@ -69,6 +77,7 @@ class Sharky:
             elif key == "select":
                 self.page = self.selection
                 self.scroll = 0
+                self.notice = ""
         elif key in ("up", "down"):
             if mode == "wifi" and self.channels:
                 count = len(channel_summary(state.wifi.observations))
@@ -93,6 +102,47 @@ class Sharky:
             self.export(mode, state)
         return True
 
+    def handle_console(self, key):
+        if self.page == HELP:
+            if key == "back" and self.help_from_console:
+                self.page, self.help_from_console = CONSOLE, False
+                return True
+            if key == "erase":
+                self.page, self.help_from_console = CONSOLE, False
+                return True
+            if key == "select":
+                self.page, self.command_picker, self.help_from_console = CONSOLE, True, False
+                return True
+        elif key == "erase":
+            self.page, self.help_from_console, self.command_picker = HELP, True, False
+            return True
+        if self.page == HELP or self.command_picker:
+            if key in ("up", "down"):
+                self.command_index = (self.command_index + (-1 if key == "up" else 1)) % len(COMMAND_NAMES)
+                return True
+            if self.command_picker and key == "back":
+                self.command_picker = False
+                return True
+            if self.command_picker and key == "select":
+                self.notice = self.diagnostics.execute(COMMAND_NAMES[self.command_index])
+                self.command_picker = False
+                self.scroll = 0
+                return True
+            return False
+        if key == "select":
+            self.command_picker = True
+            self.notice = ""
+        elif key in ("up", "down"):
+            count = len(self.console_lines(self.diagnostics.state))
+            self.scroll = max(0, min(max(0, count - 9), self.scroll + (1 if key == "up" else -1)))
+        else:
+            return False
+        return True
+
+    @staticmethod
+    def console_lines(state):
+        return state.console or (*state.lines, *state.activity)
+
     def export(self, mode, state):
         try:
             if mode and state.result(mode).observations:
@@ -109,7 +159,10 @@ class Sharky:
                         entries.writerow((name, row.rssi, row.channel))
                     path = REPORT_DIR / f"icarus-{mode}.csv"
                 atomic(path, report.getvalue())
-            elif not mode and state.fields:
+            elif self.page == CONSOLE and self.console_lines(state):
+                path = REPORT_DIR / "icarus-console.txt"
+                atomic(path, "\n".join(self.console_lines(state)) + "\n")
+            elif self.page == 0 and state.fields:
                 path = REPORT_DIR / "icarus-device.txt"
                 atomic(path, "\n".join(state.lines + state.activity) + "\n")
             else:
@@ -133,20 +186,21 @@ class Sharky:
         d.rounded(22, 61, 596, 47, 10, SURFACE)
         d.box(37, 81, 8, 8, GREEN if state.fields else DIM)
         status = state.result(mode).status if mode and state.fields else ""
+        if self.page == CONSOLE and state.fields:
+            status = state.console_status
         d.text(status or state.status, 56, 73, 18, TEXT, max_width=548)
 
         if self.page is None:
-            d.text("ESP32 MARAUDER CONTROLLER", 22, 124, 14, CYAN)
             for index, (name, note, tint, icon) in enumerate(MENU):
-                y = 151 + index * 67
+                y = 124 + index * 59
                 active = index == self.selection
-                d.rounded(22, y, 596, 59, 10, tint if active else SURFACE)
+                d.rounded(22, y, 596, 52, 10, tint if active else SURFACE)
                 if active:
-                    d.rounded(23, y + 1, 594, 57, 9, FOCUS)
-                d.text(icon, 43, y + 16, 19, tint)
-                d.text(name, 88, y + 5, 19, TEXT)
-                d.text(note, 88, y + 32, 14, DIM)
-                d.text("›", 590, y + 15, 21, tint)
+                    d.rounded(23, y + 1, 594, 50, 9, FOCUS)
+                d.text(icon, 43, y + 13, 19, tint)
+                d.text(name, 88, y + 3, 19, TEXT)
+                d.text(note, 88, y + 28, 14, DIM)
+                d.text("›", 590, y + 12, 21, tint)
         elif mode == "wifi" and self.channels:
             channels = channel_summary(state.wifi.observations)
             d.text("Observed access points · 2.4 GHz", 33, 119, 15, DIM)
@@ -179,10 +233,24 @@ class Sharky:
                 d.rounded(22, y - 4, 596, 39, 8, SURFACE)
                 d.text(label, 34, y + 3, 16, DIM)
                 d.text(value, 216, y + 1, 18, TEXT, max_width=380)
-        else:
-            lines = (*reversed(state.activity), *state.lines)
-            for index, line in enumerate(lines[self.scroll:self.scroll + 7]):
-                d.text(line, 26, 123 + index * 39, 16, TEXT, max_width=587)
+        elif self.page == HELP or self.command_picker:
+            for index, command in enumerate(COMMAND_NAMES):
+                y = 119 + index * 35
+                if index == self.command_index:
+                    d.rounded(22, y, 596, 32, 7, FOCUS)
+                size = 13 if command.startswith("protocolinfo ") else 15
+                d.text(command, 32, y + (7 if size == 13 else 5), size,
+                       CYAN if index == self.command_index else TEXT, max_width=279)
+                d.text(COMMANDS[command], 320, y + 7, 13, DIM, max_width=286)
+            if self.page == HELP:
+                d.text("GPS and SD functions require hardware this board does not report.", 26, 409, 14, DIM)
+        elif self.page == CONSOLE:
+            lines = self.console_lines(state)
+            end = max(0, len(lines) - self.scroll)
+            if not lines:
+                d.text("Press A to choose a firmware command.", 26, 125, 16, DIM)
+            for index, line in enumerate(lines[max(0, end - 9):end]):
+                d.text(line, 26, 123 + index * 31, 16, CYAN if line.startswith("$ ") else TEXT, max_width=587)
 
         if self.notice:
             d.text(self.notice, 22, 425, 14, CYAN, max_width=596)
@@ -194,6 +262,12 @@ class Sharky:
                 hint += "    Y " + ("APs" if self.channels else "Channels")
         elif self.page is None:
             hint = "D-pad Move    A Open    B Exit"
+        elif self.page == HELP:
+            hint = "D-pad Move    A Open in Console    B Back"
+        elif self.page == CONSOLE and self.command_picker:
+            hint = "D-pad Move    A Send    B Cancel    Y Help"
+        elif self.page == CONSOLE:
+            hint = "D-pad Scroll    A Commands    B Back    X Export    Y Help"
         else:
             hint = "A Refresh    B Back    X Export"
             if self.page == 0:

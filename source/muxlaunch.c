@@ -1507,7 +1507,9 @@ static void home_slide(int from, int to) {
             lv_obj_t *card = home_card_widgets[i] = lv_img_create(home_strip);
             home_card_focused[i] = -1;
             home_pin_labels[i] = NULL;
-            if (home_order[i] >= HOME_FIRST_PIN) {
+            if (home_order[i] >= HOME_FIRST_PIN &&
+                !(strcmp(home_pins[home_order[i] - HOME_FIRST_PIN].kind, "app") == 0 &&
+                  strcmp(home_pins[home_order[i] - HOME_FIRST_PIN].title, "YouTube") == 0)) {
                 lv_obj_t *title = home_pin_labels[i] = lv_label_create(card);
                 lv_obj_set_style_text_color(title, lv_color_hex(0x191a20), 0);
                 lv_label_set_text(title, home_pins[home_order[i] - HOME_FIRST_PIN].title);

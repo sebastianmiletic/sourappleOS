@@ -57,3 +57,20 @@ Press Y in Wi-Fi to switch between access points and channels. Channel rows cont
 ## Upstream serial framing
 
 Marauder v1.21.1 answers a `protocolinfo --machine` request with an `@MARAUDER:` JSON envelope. Icarus matches protocol version, request identity, command, and success status. The envelope reports the firmware version and storage protocol capabilities. The device's human-readable `info` response supplies the board name, SDK, and SD card fields. The official envelope is separate from the custom Desktop firmware's `@J` status and list formats. Icarus verifies the official handshake when available and uses the installed build's observed text replies for its scan views. [Tagged firmware source](https://github.com/justcallmekoko/ESP32Marauder/blob/v1.21.1/esp32_marauder/CommandLine.cpp)
+
+## Console and Help
+
+Open **Help** from the Icarus dashboard or press **Y** from Console. Use the D-pad to highlight a command. A opens that command in Console. Press A again to send it. In Console, X exports the bounded transcript to `MUOS/diagnostics/icarus-console.txt`. Device and firmware inventory console lines redact MAC addresses in the transcript.
+
+| Help entry | Response and scope |
+| --- | --- |
+| `info` | Plain-text firmware, board, SDK and SD card fields. |
+| `protocolinfo --machine <transaction-id>` | Protocol 1 JSON. Icarus generates and checks the transaction ID. |
+| `channel` | The firmware's current channel, as a plain-text number. |
+| `list -a` | The firmware's stored access-point list. It may be empty even when the live scan displays observations. |
+| `list -b` | The firmware's stored BLE list. |
+| `sniffbeacon` | Start bounded access-point discovery. Results appear in Wi-Fi. |
+| `sniffbt` | Start bounded BLE discovery. Results appear in Bluetooth. |
+| `stopscan` | Cancel discovery and wait for the firmware's stop acknowledgement. |
+
+The Help entries are the command allowlist, with exact wire syntax for each diagnostic operation. GPS and SD workflows require hardware the tested board does not report. The controller omits attack, arbitrary packet capture and targeted tracking functions.

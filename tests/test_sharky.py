@@ -5,8 +5,9 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source/explorer"))
 import sharky
-from icarus_usb import Observation, cached_inventory, machine_info, parse_observation
+from icarus_usb import Observation, UsbError, cached_inventory, console_read, machine_info, parse_observation
 from threading import Event
+from contextlib import nullcontext
 
 
 class IcarusTests(unittest.TestCase):
@@ -70,3 +71,32 @@ class IcarusTests(unittest.TestCase):
         rows = (Observation("first", -60, 6), Observation("second", -81, 6),
                 Observation("third", -48, 1), Observation("BLE test", -49))
         self.assertEqual(sharky.channel_summary(rows), ((1, 1, -48, -48), (6, 2, -60, -70.5)))
+
+    def test_command_console_sends_only_registered_syntax(self):
+        with patch("icarus_usb.serial_link") as serial:
+            with self.assertRaises(UsbError):
+                console_read("channel -s 6", 115200, Event())
+            serial.assert_not_called()
+            send = Mock()
+            read = Mock(return_value=b"> #channel\r\n6\r\n> ")
+            serial.return_value = nullcontext((send, read))
+            self.assertEqual(console_read("channel", 115200, Event()), ("6",))
+            send.assert_called_once_with(b"channel\n")
+
+    def test_console_requires_matching_echo_and_times_out(self):
+        send = Mock()
+        read = Mock(return_value=b"> #info\r\nFirmware: Other\r\n> ")
+        with patch("icarus_usb.serial_link", return_value=nullcontext((send, read))), \
+                patch("icarus_usb.time.monotonic", side_effect=(0, .01, 3)):
+            with self.assertRaisesRegex(UsbError, "Timed out"):
+                console_read("list -a", 115200, Event())
+
+    def test_help_opens_console_with_selected_command(self):
+        self.app.page = sharky.HELP
+        self.app.handle("down")
+        self.app.handle("select")
+        self.assertEqual(self.app.page, sharky.CONSOLE)
+        self.assertTrue(self.app.command_picker)
+        self.usb.execute.return_value = ""
+        self.app.handle("select")
+        self.usb.execute.assert_called_once_with("protocolinfo --machine <transaction-id>")

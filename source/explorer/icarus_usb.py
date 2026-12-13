@@ -23,6 +23,19 @@ CACHED_AP = re.compile(r"\[\d+\]\[CH:(\d+)\] (.*) (-\d+)(?: \(selected\))?")
 CACHED_BLE = re.compile(r"\[\d+\]\[RSSI:(-?\d+)\]\s*(.*)")
 BLE = re.compile(r"(-\d+)\s+Device:\s*(.*)")
 SCAN_SECONDS = 12
+READ_COMMANDS = {
+    "info": "Read firmware and board details",
+    "protocolinfo --machine <transaction-id>": "Verify the serial protocol",
+    "channel": "Read the firmware's current Wi-Fi channel",
+    "list -a": "Read the firmware's access point inventory",
+    "list -b": "Read the firmware's BLE inventory",
+}
+COMMANDS = {
+    **READ_COMMANDS,
+    "sniffbeacon": "Start a bounded Wi-Fi access point scan",
+    "sniffbt": "Start a bounded BLE discovery scan",
+    "stopscan": "Stop the active scan and wait for its reply",
+}
 
 
 class UsbError(OSError):
@@ -157,11 +170,11 @@ def identify(baud, stop):
 
 def machine_info(reply, transaction):
     for raw in reply.splitlines():
-        _, prefix, payload = raw.lstrip(b"> ").partition(MACHINE_PREFIX)
-        if not prefix:
+        line = raw.lstrip(b"> ")
+        if not line.startswith(MACHINE_PREFIX):
             continue
         try:
-            message = json.loads(payload)
+            message = json.loads(line[len(MACHINE_PREFIX):])
         except (ValueError, UnicodeError):
             continue
         if (isinstance(message, dict) and message.get("tx") == transaction.decode("ascii")
@@ -169,6 +182,36 @@ def machine_info(reply, transaction):
                 and message.get("protocol") == 1):
             return message
     return None
+
+
+def console_read(command, baud, stop):
+    if command not in READ_COMMANDS:
+        raise UsbError("Command unavailable in Icarus")
+    machine = command == "protocolinfo --machine <transaction-id>"
+    transaction = str(time.monotonic_ns() % 100000000).encode()
+    wire = b"protocolinfo --machine " + transaction if machine else command.encode("ascii")
+    with serial_link(baud) as (send, read):
+        if stop.is_set():
+            raise UsbError("Request cancelled")
+        send(wire + b"\n")
+        buffer = bytearray()
+        deadline = time.monotonic() + 2.2
+        while not stop.is_set() and time.monotonic() < deadline and len(buffer) < MAX_REPLY:
+            buffer.extend(read(100))
+            if machine:
+                frame = machine_info(buffer, transaction)
+                if frame:
+                    capabilities = frame.get("capabilities", [])
+                    return ("Marauder protocol 1 · transaction matched",
+                            f"Firmware: {frame.get('firmware') or 'Unavailable'}",
+                            *(f"Capability: {item}" for item in capabilities if isinstance(item, str)))
+            elif buffer.rstrip().endswith(b">"):
+                reply = tuple(clean_line(line) for line in buffer.splitlines())
+                echo = "#" + command
+                if echo in reply:
+                    output = reply[reply.index(echo) + 1:]
+                    return tuple(MAC.sub("[address hidden]", line)[:110] for line in output if line) or ("No rows returned",)
+    raise UsbError("Request cancelled" if stop.is_set() else "Timed out waiting for the firmware reply")
 
 @dataclass(frozen=True)
 class Observation:
@@ -286,6 +329,8 @@ class DiagnosticState:
     wifi: ScanResult = ScanResult()
     ble: ScanResult = ScanResult()
     activity: tuple = ()
+    console: tuple = ()
+    console_status: str = ""
 
     def result(self, mode):
         return self.wifi if mode == "wifi" else self.ble
@@ -337,6 +382,30 @@ class Diagnostics:
                 self.pending = ""
             self.cancel_scan.set()
 
+    def execute(self, command):
+        if command == "stopscan":
+            if not self.state.active_scan:
+                return "No active scan"
+            self.stop_scan()
+            return ""
+        if command not in COMMANDS:
+            return "Command unavailable in Icarus"
+        with self.lock:
+            if self.active or self.pending:
+                return "Wait for the current request to finish"
+            if dict(self.state.fields).get("Version") != "v1.21.1":
+                return "Connect a verified Marauder v1.21.1 device"
+        if command in ("sniffbeacon", "sniffbt"):
+            mode = "wifi" if command == "sniffbeacon" else "ble"
+            if dict(self.state.fields).get("SD Card") != "Not Connected":
+                return "Discovery requires a device with no capture card"
+            self.toggle_scan(mode)
+        else:
+            with self.lock:
+                self.pending = ("console", command)
+            self.wake.set()
+        return ""
+
     def update(self, message="", **changes):
         if message:
             changes["activity"] = (*self.state.activity, message)[-24:]
@@ -348,7 +417,7 @@ class Diagnostics:
             ports = bridges()
             with self.lock:
                 request = (self.pending or ("info" if ports != previous else "")) if len(ports) == 1 else ""
-                if ports != previous and request in SCAN_COMMANDS:
+                if ports != previous and (request in SCAN_COMMANDS or isinstance(request, tuple)):
                     request = "info"
                 self.pending = ""
                 self.active = bool(request)
@@ -361,6 +430,8 @@ class Diagnostics:
                         self.update(**{request: ScanResult("Scanning…", records)})
 
                 self.update(f"{label} inventory started", active_scan=request,
+                            console_status=f"{label} discovery running…",
+                            console=(*self.state.console, "$ " + SCAN_COMMANDS[request].decode().strip())[-48:],
                             **{request: ScanResult("Scanning…")})
                 try:
                     cached = scan(request, baud, self.cancel_scan, publish)
@@ -377,12 +448,27 @@ class Diagnostics:
                     status = str(error)
                 with self.lock:
                     self.update(f"{label} · {status}", active_scan="",
+                                console_status=f"{label} · {status}",
+                                console=(*self.state.console, f"{label} · {status}")[-48:],
                                 **{request: replace(self.state.result(request), status=status)})
+                    self.active = False
+            elif isinstance(request, tuple):
+                _, command = request
+                self.update(console_status="Waiting for firmware…",
+                            console=(*self.state.console, "$ " + command)[-48:])
+                try:
+                    lines = console_read(command, baud, self.stop)
+                    status = "Firmware replied"
+                except OSError as error:
+                    status = str(error)
+                    lines = (status,)
+                with self.lock:
+                    self.update(console_status=status, console=(*self.state.console, *lines)[-48:])
                     self.active = False
             elif request:
                 with self.lock:
                     if ports != previous:
-                        self.update(wifi=ScanResult(), ble=ScanResult())
+                        self.update(wifi=ScanResult(), ble=ScanResult(), console=(), console_status="")
                     self.update(status="Reading firmware information…", fields=(), lines=())
                 try:
                     fields, lines = identify(baud, self.stop)
@@ -396,7 +482,7 @@ class Diagnostics:
                 status = "ESP32 disconnected" if not ports else "Connect only one CP2102"
                 with self.lock:
                     self.update(status, status=status, fields=(), lines=(),
-                                wifi=ScanResult(), ble=ScanResult())
+                                wifi=ScanResult(), ble=ScanResult(), console=(), console_status="")
             previous = ports
             self.wake.wait(.65)
             self.wake.clear()

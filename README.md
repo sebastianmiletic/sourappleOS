@@ -67,7 +67,7 @@ The supplied Apple artwork is in `assets/sourapple.jpg`. Home shows the pixel lo
 
 OpenCloud for muOS 0.1.5 is bundled as a package and launches from its Home tile. Saved account activity uses OpenCloud’s own device sign-in. The restore script uses the device's FFmpeg for streaming. GitHub is the official CLI in a terminal launcher and needs its own sign-in. The YouTube tile opens the mobile site through the existing browser runtime. When that runtime is unavailable, the terminal launcher can search for public streams with yt-dlp.
 
-Icarus opens to live USB diagnostics for an ESP32 DevKit V1 connected through its CP2102 bridge. The D-pad navigates to device information, access-point inventory, BLE observations, and the diagnostic console. See the [Icarus audit and feature checklist](docs/icarus-usb-audit.md).
+Icarus opens to USB diagnostics for an ESP32 DevKit V1 connected through its CP2102 bridge. In Console, press A to choose a command and A again to send it. Y opens Help and X exports the transcript. See the [Icarus command reference and hardware tests](docs/icarus-usb-audit.md).
 
 The [standalone Linux port notes](docs/standalone-linux.md) track the work required for a flashable SourAppleOS image with its own boot and userspace.
 
