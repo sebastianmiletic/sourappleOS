@@ -76,7 +76,10 @@ def tile_label(index, pins):
 
 
 def tile_art(index, pins):
-    return ART[index] if index < len(ART) else "pin-" + pins[index][0]
+    if index < len(ART):
+        return ART[index]
+    kind, _, title = pins[index]
+    return "pin-youtube" if kind == "app" and title == "YouTube" else "pin-" + kind
 
 
 def toggle(kind, path, title):

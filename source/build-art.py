@@ -5,7 +5,7 @@ import random
 import wave as wav
 import struct
 from pathlib import Path
-from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 parser = argparse.ArgumentParser()
 parser.add_argument("output", type=Path)
@@ -36,6 +36,12 @@ boot_path = theme / "640x480/image/bootlogo.bmp"
 boot_path.parent.mkdir(parents=True, exist_ok=True)
 boot.save(boot_path)
 palette = "#c7ccdb"
+battery_charge = Image.new("RGBA", (32, 32))
+charge = ImageDraw.Draw(battery_charge)
+charge.rounded_rectangle((2, 8, 28, 24), radius=3, outline="#60e49a", width=2)
+charge.rectangle((29, 12, 31, 20), fill="#60e49a")
+charge.polygon(((17, 9), (11, 17), (15, 17), (13, 23), (21, 14), (16, 14)), fill="#60e49a")
+battery_charge.save(icons / "battery-charge.png")
 for name in ("home", "settings", "clock", "title", "empty", "play", "pause", "previous", "next",
              "song", "playlist", "search", "add", "download", "save", "load", "slots", "exit", "mods"):
     image = Image.new("RGBA", (32, 32))
@@ -246,6 +252,7 @@ tile_art = (
     ("music", None, "SourApple Music", "Offline songs and playlists"),
     ("photos", None, "Photos", "Handheld screenshots"),
     ("pin-app", None, "", "Application"),
+    ("pin-youtube", None, "", "Watch videos"),
     ("pin-game", None, "", "Game"),
 )
 for name, photo, title, subtitle in tile_art:
@@ -262,6 +269,13 @@ for name, photo, title, subtitle in tile_art:
             with Image.open(project / "assets" / photo) as source:
                 frame = ImageOps.fit(ImageOps.exif_transpose(source).convert("RGB"), (width, art_height),
                                      Image.Resampling.LANCZOS)
+        elif name == "pin-youtube":
+            frame = ImageOps.colorize(Image.linear_gradient("L"), "#291419", "#4d232a").resize((width, art_height))
+            pen = ImageDraw.Draw(frame)
+            x, y, radius = width // 2, art_height // 2, min(width, art_height) // 4
+            pen.rounded_rectangle((x-radius, y-radius*2//3, x+radius, y+radius*2//3),
+                                  radius=max(3, radius//4), fill="#de303d")
+            pen.polygon(((x-radius//4, y-radius//3), (x+radius//2, y), (x-radius//4, y+radius//3)), fill="#f5e9ee")
         elif name == "opencloud":
             frame = ImageOps.colorize(Image.linear_gradient("L"), "#161821", "#2b2e39").resize((width, art_height))
             draw = ImageDraw.Draw(frame)
@@ -322,57 +336,6 @@ for name, photo, title, subtitle in tile_art:
 explorer = theme / "explorer"
 explorer.mkdir(exist_ok=True)
 
-
-def build_icarus_intro(directory):
-    directory.mkdir(exist_ok=True)
-    width, height = 480, 480
-    drawing = icarus_frame((width, height)).convert("L")
-    glyphs = ".:-=+*#%@"
-    font = ImageFont.load_default(size=8)
-
-    def wing_source(x, y, left_load, right_load):
-        # Air resistance lifts the trailing feathers increasingly as Icarus falls.
-        left = max(0, 1 - ((x - 101) / 101) ** 2 - ((y - 121) / 198) ** 2) ** 2
-        right = max(0, 1 - ((x - 411) / 88) ** 2 - ((y - 170) / 181) ** 2) ** 2
-        left *= left_load
-        right *= right_load
-        return x - 18 * left + 15 * right, y + 42 * left + 36 * right
-
-    for index in range(25):
-        t = index / 24
-        drop = round(54 * t + 486 * t * t)
-        drift = round(-32 * t + 9 * t * t)
-        canvas = Image.new("L", (640, 480))
-        frame = drawing
-        if index:
-            drag = .40 * t + .60 * t * t
-            flutter = .13 * math.sin(5 * math.tau * t) * t
-            left_load, right_load = drag + flutter, .80 * drag - flutter
-            mesh = []
-            for y in range(0, height, 16):
-                for x in range(0, width, 16):
-                    box = (x, y, x + 16, y + 16)
-                    corners = ((x, y), (x, y + 16), (x + 16, y + 16), (x + 16, y))
-                    mesh.append((box, tuple(n for a, b in corners
-                                           for n in wing_source(a, b, left_load, right_load))))
-            frame = drawing.transform(drawing.size, Image.Transform.MESH, mesh, Image.Resampling.BICUBIC)
-            # Preserve the source strokes under a fine ASCII texture.
-            grid = frame.resize((width // 5, height // 8), Image.Resampling.BOX)
-            texture = Image.new("L", frame.size)
-            ink = ImageDraw.Draw(texture)
-            for y in range(grid.height):
-                for x in range(grid.width):
-                    level = grid.getpixel((x, y))
-                    if level >= 20:
-                        glyph = glyphs[min(len(glyphs) - 1, level // 17)]
-                        ink.text((x * 5 + 2, y * 8 + 4), glyph, font=font, fill=min(255, level * 3), anchor="mm")
-            frame = Image.blend(frame, ImageChops.lighter(frame, texture), .24 * t)
-            frame = frame.rotate(-2 * t - 14 * t * t, Image.Resampling.BICUBIC, expand=True)
-        canvas.paste(frame, ((640 - frame.width) // 2 + drift, drop + (height - frame.height) // 2))
-        canvas.save(directory / f"{index:02}.png", optimize=True)
-
-
-build_icarus_intro(explorer / "icarus-intro")
 
 music_mark = Image.new("RGBA", (29, 29))
 logo = ImageOps.contain(apple, (25, 25), Image.Resampling.NEAREST)

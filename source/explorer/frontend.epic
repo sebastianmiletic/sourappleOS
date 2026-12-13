@@ -254,6 +254,16 @@ while :; do
 			fi
 			;;
 
+		sourapple-dolphin)
+			dolphin_request=/run/muos/sourapple-dolphin
+			SAFE_WRITE "launcher" "$ACT_GO"
+			if IFS= read -r game <"$dolphin_request"; then
+				rm -f "$dolphin_request" "$SAFE_QUIT"
+				RUN_SOUR_PANEL "Game" /bin/sh "$SOUR_ASSETS/dolphin-game.sh" "$game"
+				rm -f /run/sourapple-psp-return-home
+			fi
+			;;
+
 		explore)
 			WAVE_EXEC_MUX "explore" "muxfrontend"
 			;;
@@ -310,7 +320,11 @@ while :; do
 
 		credits) /opt/muos/frontend/mucredits ;;
 		terminal)
-			RUN_SOUR_PANEL "Mustard Terminal" /opt/muos/frontend/muxterm
+			term=/opt/muos/frontend/muxterm
+			if [ "$(GET_VAR config theme/active)" = sourapple ] && [ -x /opt/muos/frontend/custom/sourapple-muxterm ] && ! IN_SAFE_MODE; then
+				term=/opt/muos/frontend/custom/sourapple-muxterm
+			fi
+			RUN_SOUR_PANEL "Mustard Terminal" "$term"
 			WAVE_RETURN_AFTER_APP
 			;;
 		reboot) exec /opt/muos/script/mux/quit.sh reboot frontend ;;

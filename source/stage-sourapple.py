@@ -23,8 +23,10 @@ files = {
     "mnt/mmc/MUOS/logo/sourappleOS.png": project / "sourappleOS.png",
     "mnt/mmc/MUOS/development/sourapple-configure.py": source / "configure-handheld.py",
 }
+if (source / "sourapple-muxterm").is_file():
+    files["opt/muos/frontend/custom/sourapple-muxterm"] = source / "sourapple-muxterm"
 for name in ("browse.py", "customize.py", "display.py", "sharky.py", "icarus_usb.py", "game-panel.py", "game_audio.py", "library.py", "quick-status.sh", "detnsw.py", "home_pins.py", "connectivity.py", "airpods.py", "music_ui.py", "music_store.py", "music_bluetooth.py", "wave-music.py", "wave-controls.sh", "photos.py",
-             "BRUCE-UI-LICENSE", "BRUCE-UI-ATTRIBUTION.md"):
+             "BRUCE-UI-LICENSE", "BRUCE-UI-ATTRIBUTION.md", "dolphin-game.sh"):
     files[f"mnt/mmc/MUOS/theme/sourapple/explorer/{name}"] = source / "explorer" / name
 files["mnt/mmc/MUOS/theme/sourapple/explorer/detnsw-ca.pem"] = project / "assets/detnsw-ca.pem"
 for name in ("wave_menu.lua", "mods.py", "install-menu.py"):
@@ -41,6 +43,12 @@ for name, mode in (("SourApple Music", "music"), ("Photos", "photos")):
     launcher = app / "mux_launch.sh"
     launcher.write_text(f"#!/bin/sh\nexec /mnt/mmc/MUOS/theme/sourapple/explorer/run.sh {mode}\n")
     launcher.chmod(0o755)
+youtube = stage / "mnt/mmc/MUOS/application/YouTube"
+youtube.mkdir(parents=True, exist_ok=True)
+copy2(source / "youtube/browser-launch.sh", youtube / "mux_launch.sh")
+copy2(source / "youtube/mux_launch.sh", youtube / "public-video.sh")
+copy2(source / "youtube/pick-video.py", youtube / "pick-video.py")
+(youtube / "mux_launch.sh").chmod(0o755)
 blank = (source / "settings-base.ini").read_text()
 colors = {"BACKGROUND":"151924", "HEADER_BACKGROUND":"161a25", "FOOTER_BACKGROUND":"161a25",
           "LIST_FOCUS_BACKGROUND":"343d54", "LIST_FOCUS_TEXT":"edf0f8", "LIST_FOCUS_INDICATOR":"69799e",

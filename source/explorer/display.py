@@ -82,6 +82,14 @@ def battery():
     return None
 
 
+def charging():
+    for supply in Path("/sys/class/power_supply").glob("*/online"):
+        if read(supply.with_name("type")) in ("USB", "USB_C", "USB_PD", "Mains"):
+            if read(supply) == "1":
+                return any(read(path) != "Full" for path in Path("/sys/class/power_supply").glob("*/status"))
+    return any(read(path) == "Charging" for path in Path("/sys/class/power_supply").glob("*/status"))
+
+
 def network():
     for path in Path("/sys/class/net").glob("*"):
         if not (path / "wireless").is_dir() or read(path / "operstate") != "up":
@@ -167,6 +175,14 @@ class Display:
     def draw_line(self, x1, y1, x2, y2, tint):
         color(self.renderer, *tint, 255)
         line(self.renderer, x1, y1, x2, y2)
+
+    def rounded(self, x, y, width, height, radius, tint):
+        self.box(x, y + radius, width, height - radius * 2, tint)
+        for row in range(radius):
+            offset = radius - int((radius ** 2 - (radius - row - .5) ** 2) ** .5)
+            self.draw_line(x + offset, y + row, x + width - offset - 1, y + row, tint)
+            bottom = y + height - row - 1
+            self.draw_line(x + offset, bottom, x + width - offset - 1, bottom, tint)
 
     def font_face(self, path, size):
         key = (path, size)

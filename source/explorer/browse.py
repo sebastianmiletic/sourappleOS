@@ -543,6 +543,11 @@ def launch(result):
             value = "app"
         action.write_text(f"{value}\n")
         return
+    if value.parent.name in ("GC", "WII") and value.suffix.lower() == ".iso":
+        if Path("/mnt/mmc/MUOS/emulator/dolphin/dolphin_libretro.so").is_file():
+            Path("/run/muos/sourapple-dolphin").write_text(str(value) + "\n")
+            action.write_text("sourapple-dolphin\n")
+            return
     if kind != "Native view" and subprocess.run(["/opt/muos/frontend/muswitch", str(value)]).returncode == 0:
         action.write_text("launcher\n")
         return
@@ -606,6 +611,13 @@ def main():
     home_input = HomeInput()
     event = (gfx.B * 64)()
     running = True
+    def stop_icarus(_signal, _frame):
+        nonlocal running
+        running = False
+
+    if mode == "sharky":
+        import signal
+        signal.signal(signal.SIGTERM, stop_icarus)
     delay = time.monotonic()
     dirty = True
     next_frame = 0

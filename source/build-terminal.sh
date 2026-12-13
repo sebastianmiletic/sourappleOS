@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+set -euo pipefail
+project=$(cd "$(dirname "$0")" && pwd)
+frontend=${1:?Pass the muOS frontend checkout}
+libs=${2:?Pass the directory containing ARM64 muOS and SDL shared libraries}
+test "$(git -C "$frontend" rev-parse HEAD)" = 876f00d5499a2f6a5e76e52c2b711b478980feb2
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp -R "$frontend/terminal/." "$work/"
+python3 - "$work" <<'PY'
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+main = root / "main.c"
+source = main.read_text()
+source = source.replace("static volatile sig_atomic_t terminate_requested = 0;",
+                        """static volatile sig_atomic_t terminate_requested = 0;
+static volatile sig_atomic_t sidebar_menu_pending = 0;
+
+static void request_sidebar_menu(int signal_number) {
+    (void) signal_number;
+    sidebar_menu_pending = 1;
+}""")
+source = source.replace("if (edge & BIT(mux_input_menu)) {", "if (sidebar_menu_pending) {\n        sidebar_menu_pending = 0;")
+source = source.replace("int running = 1;", "signal(SIGUSR1, request_sidebar_menu);\n    int running = 1;")
+main.write_text(source)
+input_file = root / "input.c"
+source = input_file.read_text()
+start = source.index("            if (event->key.keysym.sym == SDLK_MENU) {")
+end = source.index("            } else if (osk_is_visible()", start)
+input_file.write_text(source[:start] + "            if (event->key.keysym.sym == SDLK_MENU) break;\n"
+                      + source[end:].replace("            } else if (osk_is_visible()", "            if (osk_is_visible()", 1))
+osk = root / "osk.c"
+source = osk.read_text()
+original = "osk_state = (osk_state + 1) % OSK_NUM_STATES;"
+assert source.count(original) == 1
+osk.write_text(source.replace(original, "osk_state = osk_visible ? OSK_STATE_HIDDEN : OSK_STATE_BOTTOM_OPAQUE;"))
+PY
+zig=${ZIG:-zig}
+sdl=${SDL_INCLUDE:-/opt/homebrew/include}
+"$zig" cc -target aarch64-linux-gnu.2.36 -mcpu=cortex_a53 -D_GNU_SOURCE -DTEST_IMAGE=0 \
+    -DLV_CONF_INCLUDE_SIMPLE -O2 \
+    -I"$frontend" -I"$frontend/common" -I"$frontend/module" -I"$frontend/module/ui" \
+    -I"$frontend/vendor" -I"$frontend/vendor/lvgl" -I"$project/include" -I"$sdl" -I"$sdl/SDL2" \
+    "$work"/*.c -Wl,--allow-shlib-undefined -Wl,-rpath,/opt/muos/frontend/lib \
+    -L"$libs" -lui -lmuxcom -lmuxmod -lplutosvg \
+    -l:libSDL2-2.0.so.0 -l:libSDL2_ttf-2.0.so.0 -l:libSDL2_image-2.0.so.0 \
+    -lutil -lm -o "$project/sourapple-muxterm"

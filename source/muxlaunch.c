@@ -192,7 +192,7 @@ static lv_obj_t *quick_value[13];
 static lv_obj_t *quick_action_cards[6], *quick_music_buttons[3];
 static lv_obj_t *quick_sliders[2];
 static lv_obj_t *quick_gauges[8];
-static lv_obj_t *quick_page, *quick_clock, *quick_battery, *quick_track;
+static lv_obj_t *quick_page, *quick_clock, *quick_battery, *quick_battery_icon, *quick_track;
 static lv_obj_t *quick_play, *quick_pause, *quick_progress, *quick_elapsed, *quick_duration, *quick_hint;
 static lv_obj_t *quick_picker, *quick_choice_card[6], *quick_choice_label[6], *quick_choice_detail[6];
 static lv_obj_t *quick_choice_bar[6];
@@ -230,6 +230,21 @@ static int status_read(const char *path, char *value, const size_t capacity) {
 static long status_number(const char *path) {
     char value[48];
     return status_read(path, value, sizeof(value)) ? strtol(value, NULL, 10) : -1;
+}
+
+static int charging_now(void) {
+    const long online = status_number("/sys/class/power_supply/axp2202-usb/online");
+    char state[24];
+    const int have_status = status_read("/sys/class/power_supply/axp2202-battery/status", state, sizeof(state));
+    if (online >= 0) return online == 1 && (!have_status || strcmp(state, "Full") != 0);
+    return have_status && strcmp(state, "Charging") == 0;
+}
+
+static void battery_glyph(lv_obj_t *image, int charging) {
+    char path[MAX_BUFFER_SIZE];
+    snprintf(path, sizeof(path), "M:%s/quick-icons/battery%s.png", theme_base, charging ? "-charge" : "");
+    const char *old = lv_img_get_src(image);
+    if (!old || strcmp(old, path)) lv_img_set_src(image, path);
 }
 
 static long status_temp(const char *name) {
@@ -389,6 +404,9 @@ static void status_refresh(lv_timer_t *timer __attribute__((unused))) {
     if (clock && strcmp(clock, lv_label_get_text(quick_clock))) lv_label_set_text(quick_clock, clock);
     snprintf(state, sizeof(state), battery >= 0 ? "%ld%%" : "—", battery);
     if (strcmp(state, lv_label_get_text(quick_battery))) lv_label_set_text(quick_battery, state);
+    const int charging = charging_now();
+    battery_glyph(quick_battery_icon, charging);
+    lv_obj_set_style_text_color(quick_battery, lv_color_hex(charging ? 0x60e49a : 0xc0c5d5), 0);
     quick_update_music();
 }
 
@@ -591,10 +609,10 @@ static void quick_picker_open(const char *kind) {
     for (int i = 0; i < 6; ++i) {
         lv_obj_t *card = quick_choice_card[i] = quick_box(quick_picker, 10, 47 + i * 49, 320, 46);
         quick_focus_style(card);
-        quick_choice_label[i] = quick_label(card, 10, 2, "");
+        quick_choice_label[i] = quick_label(card, 10, mixer ? 4 : 3, "");
         lv_obj_set_width(quick_choice_label[i], 298);
         lv_label_set_long_mode(quick_choice_label[i], LV_LABEL_LONG_DOT);
-        quick_choice_detail[i] = quick_label(card, mixer ? 207 : 10, 23, "");
+        quick_choice_detail[i] = quick_label(card, mixer ? 201 : 10, mixer ? 13 : 24, "");
         lv_obj_set_style_text_color(quick_choice_detail[i], lv_color_hex(0x8e9ab5), 0);
         if (mixer) {
             quick_choice_bar[i] = quick_bar(card, 10, 31, 182);
@@ -645,7 +663,7 @@ static void status_open(void) {
     quick_page = quick_box(status_panel, 0, 0, QUICK_WIDTH - 2, 478);
     quick_icon(status_panel, 30, 16, "settings", 192);
     quick_clock = quick_label(status_panel, 184, 18, "");
-    quick_icon(status_panel, 281, 15, "battery", 192);
+    quick_battery_icon = quick_icon(status_panel, 281, 15, "battery", 192);
     quick_battery = quick_label(status_panel, 310, 18, "");
     quick_rule(status_panel, 54);
     quick_rule(status_panel, 433);
@@ -1078,6 +1096,22 @@ static int home_header_custom;
 static lv_obj_t *home_wifi_widgets[3];
 static size_t home_wifi_count;
 static lv_timer_t *home_wifi_timer;
+static lv_timer_t *home_battery_timer;
+static lv_obj_t *home_battery_images[12], *home_battery_labels[12];
+static size_t home_battery_image_count, home_battery_label_count;
+
+static void home_battery_refresh(lv_timer_t *timer __attribute__((unused))) {
+    const long capacity = status_number("/sys/class/power_supply/axp2202-battery/capacity");
+    const int charging = charging_now();
+    char text[12];
+    snprintf(text, sizeof(text), capacity >= 0 && capacity <= 100 ? "%ld%%" : "—", capacity);
+    for (size_t i = 0; i < home_battery_image_count; ++i) battery_glyph(home_battery_images[i], charging);
+    for (size_t i = 0; i < home_battery_label_count; ++i) {
+        lv_obj_t *label = home_battery_labels[i];
+        if (strcmp(lv_label_get_text(label), text)) lv_label_set_text(label, text);
+        lv_obj_set_style_text_color(label, lv_color_hex(charging ? 0x60e49a : 0xe6eaf2), 0);
+    }
+}
 static int home_wifi_current = -1;
 static lv_font_t *home_loaded_font;
 static void *home_font_data;
@@ -1271,10 +1305,21 @@ static lv_obj_t *home_header_widget(lv_obj_t *slot, const int icon) {
             if (home_wifi_count < A_SIZE(home_wifi_widgets)) home_wifi_widgets[home_wifi_count++] = wifi;
             return wifi;
         }
-        case 3: widget = ui_sta_capacity; break;
+        case 3: {
+            widget = lv_img_create(slot);
+            battery_glyph(widget, charging_now());
+            if (home_battery_image_count < A_SIZE(home_battery_images))
+                home_battery_images[home_battery_image_count++] = widget;
+            return widget;
+        }
         case 4: widget = ui_sta_bluetooth; break;
         case 5: widget = ui_lbl_title; break;
-        case 6: widget = ui_lbl_battery_percent; break;
+        case 6:
+            widget = lv_label_create(slot);
+            lv_obj_set_style_text_font(widget, lv_obj_get_style_text_font(ui_lbl_battery_percent, 0), 0);
+            if (home_battery_label_count < A_SIZE(home_battery_labels))
+                home_battery_labels[home_battery_label_count++] = widget;
+            break;
         case 7: {
             widget = home_brand_icon = lv_img_create(slot);
             char path[MAX_BUFFER_SIZE];
@@ -1391,6 +1436,10 @@ static void home_apply_header(void) {
         home_wifi_refresh(NULL);
         home_wifi_timer = lv_timer_create(home_wifi_refresh, 1000, NULL);
     }
+    if (home_battery_image_count || home_battery_label_count) {
+        home_battery_refresh(NULL);
+        home_battery_timer = lv_timer_create(home_battery_refresh, 350, NULL);
+    }
 }
 
 
@@ -1402,7 +1451,8 @@ static int home_prepare_card(int index, int selected) {
     char path[MAX_BUFFER_SIZE];
     const int tile = home_order[index];
     const char *name = tile < HOME_FIRST_PIN ? home_cards[tile] :
-                       (!strcmp(home_pins[tile - HOME_FIRST_PIN].kind, "game") ? "pin-game" : "pin-app");
+        (!strcmp(home_pins[tile - HOME_FIRST_PIN].kind, "game") ? "pin-game" :
+        (!strcmp(home_pins[tile - HOME_FIRST_PIN].title, "YouTube") ? "pin-youtube" : "pin-app"));
     snprintf(path, sizeof(path), "%s/home-slide/%s%s.png", theme_base, name, suffix);
     return home_image_load(path, image, &home_surfaces[index][selected]);
 }
@@ -1824,6 +1874,11 @@ int muxlaunch_main(void) {
         home_wifi_timer = NULL;
     }
     home_wifi_count = 0;
+    if (home_battery_timer) {
+        lv_timer_del(home_battery_timer);
+        home_battery_timer = NULL;
+    }
+    home_battery_image_count = home_battery_label_count = 0;
     if (home_loaded_font) {
         lv_obj_set_style_text_font(ui_lbl_datetime, home_original_font, 0);
         lv_obj_set_style_text_font(ui_lbl_battery_percent, home_original_font, 0);

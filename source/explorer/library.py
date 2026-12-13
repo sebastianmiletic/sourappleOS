@@ -17,6 +17,8 @@ MANIFEST = Path("/opt/muos/share/info/manifest/core.json")
 INDEX = Path("/run/waveos-rom-index.json")
 CUE_TRACK = re.compile(r'^\s*FILE\s+(?:"([^"]+)"|(\S+))', re.IGNORECASE | re.MULTILINE)
 
+PLATFORMS.update({"GC": ("GameCube", "arcade"), "WII": ("Wii", "arcade")})
+
 def clean(name):
     return re.sub(r"[^a-z0-9]", "", name.casefold())
 
@@ -40,6 +42,8 @@ def display_title(path):
     if path.name.casefold() == "eboot.pbp":
         return path.parent.name
     title = re.sub(r"^\d{4,}\s*-\s*", "", stem(path))
+    if path.parent.name in ("GC", "WII"):
+        title = title.removesuffix(".nkit")
     while match := re.search(r"\s*(?:\(([^()]*)\)|\[([^\[\]]*)\])$", title):
         tag = match[1] or match[2]
         if not (RELEASE_TAG.fullmatch(tag) or RELEASE_REV.fullmatch(tag)):

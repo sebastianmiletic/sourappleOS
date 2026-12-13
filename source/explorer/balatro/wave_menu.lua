@@ -241,6 +241,11 @@ for _, name in ipairs({'mousepressed','mousemoved','gamepadreleased','joystickre
     if original then love[name] = function(...) if not active then return original(...) end end end
 end
 function love.update(dt)
+    if firstTap >= 0 and love.timer.getTime() - firstTap > .58 then
+        firstTap = -10
+        love.event.quit()
+        return
+    end
     feel()
     if task and not task:isRunning() then
         task = nil

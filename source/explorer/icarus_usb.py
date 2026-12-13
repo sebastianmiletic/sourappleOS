@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 import ctypes as c
 from dataclasses import dataclass
+import json
 from pathlib import Path
 import re
 from threading import Event, Lock, Thread
@@ -15,6 +16,11 @@ FIELDS = ("Firmware", "Version", "Hardware", "ESP-IDF", "SD Card")
 MAC = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", re.I)
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 MAX_REPLY = 4096
+SCAN_COMMANDS = {"wifi": b"sniffbeacon\n", "ble": b"sniffbt\n"}
+MACHINE_PREFIX = b"@MARAUDER:"
+AP = re.compile(r"(-\d+)\s+Ch:\s*(\d+)\s+([\da-f:]+)\s+ESSID:\s*(.*)", re.I)
+BLE = re.compile(r"(-\d+)\s+Device:\s*(.*)")
+SCAN_SECONDS = 8
 
 
 class UsbError(OSError):
@@ -89,7 +95,8 @@ def bridge(baud):
         usb.libusb_exit(ctx)
 
 
-def identify(baud, stop):
+@contextmanager
+def serial_link(baud):
     with bridge(baud) as (usb, handle):
         size = c.c_int()
         packet = c.create_string_buffer(512)
@@ -101,20 +108,39 @@ def identify(baud, stop):
                 raise UsbError(f"USB read failed ({code})")
             return packet.raw[:size.value]
 
+        def send(request):
+            code = usb.libusb_bulk_transfer(handle, 0x01, request, len(request), c.byref(size), 400)
+            if code or size.value != len(request):
+                raise UsbError(f"USB write did not complete ({code})")
+
         for _ in range(4):
-            if stop.is_set() or not read(50):
+            if not read(50):
+                break
+        yield send, read
+
+
+def identify(baud, stop):
+    with serial_link(baud) as (send, read):
+        if stop.is_set():
+            raise UsbError("Request cancelled")
+        tx = str(time.monotonic_ns() % 100000000).encode()
+        send(b"protocolinfo --machine " + tx + b"\n")
+        protocol_reply = bytearray()
+        deadline = time.monotonic() + .9
+        protocol = None
+        while not stop.is_set() and time.monotonic() < deadline and len(protocol_reply) < MAX_REPLY:
+            protocol_reply.extend(read(100))
+            protocol = machine_info(protocol_reply, tx)
+            if protocol:
                 break
         if stop.is_set():
             raise UsbError("Request cancelled")
-        request = b"info\n"
-        code = usb.libusb_bulk_transfer(handle, 0x01, request, len(request), c.byref(size), 400)
-        if code or size.value != len(request):
-            raise UsbError(f"USB write did not complete ({code})")
+        send(b"info\n")
         reply = bytearray()
         deadline = time.monotonic() + 2
         while not stop.is_set() and time.monotonic() < deadline and len(reply) < MAX_REPLY:
             reply.extend(read(120))
-            if reply.rstrip().endswith(b">"):
+            if b"Version:" in reply and reply.rstrip().endswith(b">"):
                 break
         text = MAC.sub("[address hidden]", ANSI.sub("", reply[:MAX_REPLY].decode("ascii", "replace")))
         lines = tuple("".join(ch for ch in line if ch.isprintable())[:120] for line in text.splitlines())
@@ -122,7 +148,87 @@ def identify(baud, stop):
                        for key, _, value in (line.partition(":"),) if key in FIELDS and value.strip())
         if not any(key == "Version" for key, _ in fields):
             raise UsbError("No firmware identification received")
+        if protocol:
+            fields += (("Serial protocol", "Marauder v1"),)
         return fields, lines
+
+
+def machine_info(reply, transaction):
+    for raw in reply.splitlines():
+        _, prefix, payload = raw.lstrip(b"> ").partition(MACHINE_PREFIX)
+        if not prefix:
+            continue
+        try:
+            message = json.loads(payload)
+        except (ValueError, UnicodeError):
+            continue
+        if (isinstance(message, dict) and message.get("tx") == transaction.decode("ascii")
+                and message.get("command") == "protocolinfo" and message.get("status") == "success"
+                and message.get("protocol") == 1):
+            return message
+    return None
+
+@dataclass(frozen=True)
+class Observation:
+    name: str
+    rssi: int
+    channel: int | None = None
+    address: str = ""
+
+
+def parse_observation(mode, line):
+    text = ANSI.sub("", line.decode("utf-8", "replace")).lstrip("> ").strip()
+    text = "".join(ch for ch in text if ch.isprintable())
+    matcher = AP if mode == "wifi" else BLE
+    record = matcher.fullmatch(text)
+    if not record:
+        return None
+    if mode == "wifi":
+        rssi, channel, address, name = record.groups()
+        if not 1 <= int(channel) <= 14 or not re.fullmatch(r"(?:[\da-f]{1,2}:){5}[\da-f]{1,2}", address, re.I):
+            return None
+        return Observation(name[:48] or "Hidden network", int(rssi), int(channel), address.lower())
+    rssi, name = record.groups()
+    address = name.lower() if MAC.fullmatch(name) else ""
+    return Observation("Unnamed BLE device" if address else (name[:48] or "Unnamed BLE device"), int(rssi), address=address)
+
+
+def scan(mode, baud, cancelled, publish):
+    seen = {}
+    with serial_link(baud) as (send, read):
+        pending = b""
+        sent = False
+        try:
+            if cancelled.is_set():
+                return
+            send(SCAN_COMMANDS[mode])
+            sent = True
+            deadline = time.monotonic() + SCAN_SECONDS
+            next_update = 0
+            while not cancelled.is_set() and time.monotonic() < deadline:
+                parts = (pending + read(120)).split(b"\n")
+                pending = parts.pop()[-512:]
+                for line in parts:
+                    record = parse_observation(mode, line[:512])
+                    if record:
+                        key = record.address or record.name
+                        if key in seen or len(seen) < 64:
+                            seen[key] = record
+                if time.monotonic() >= next_update:
+                    publish(tuple(sorted(seen.values(), key=lambda item: -item.rssi)))
+                    next_update = time.monotonic() + .25
+        finally:
+            if sent:
+                send(b"stopscan\n")
+                stopped = b""
+                timeout = time.monotonic() + 1
+                while time.monotonic() < timeout:
+                    stopped = (stopped + read(100))[-1024:]
+                    if b"Stopping WiFi tran/recv" in stopped:
+                        break
+                else:
+                    raise UsbError("ESP32 did not acknowledge scan stop")
+    publish(tuple(sorted(seen.values(), key=lambda item: -item.rssi)))
 
 
 @dataclass(frozen=True)
@@ -130,6 +236,9 @@ class DiagnosticState:
     status: str = "Looking for the CP2102…"
     fields: tuple = ()
     lines: tuple = ()
+    scan_mode: str = ""
+    scanning: bool = False
+    observations: tuple = ()
 
 
 class Diagnostics:
@@ -138,8 +247,9 @@ class Diagnostics:
         self.baud = BAUD_RATES[0]
         self.stop, self.wake = Event(), Event()
         self.lock = Lock()
-        self.pending = False
+        self.pending = ""
         self.active = False
+        self.cancel_scan = Event()
         self.worker = Thread(target=self.run, daemon=True, name="icarus-usb")
         self.worker.start()
 
@@ -148,19 +258,63 @@ class Diagnostics:
             if self.active or self.pending:
                 return
             self.baud = BAUD_RATES[(BAUD_RATES.index(self.baud) + step) % len(BAUD_RATES)]
-            self.pending = True
+            self.pending = "info"
         self.wake.set()
+
+    def toggle_scan(self, mode):
+        with self.lock:
+            if self.state.scanning or self.pending in SCAN_COMMANDS:
+                if self.pending in SCAN_COMMANDS:
+                    self.pending = ""
+                self.cancel_scan.set()
+                return
+            if self.active or self.pending:
+                return
+            if mode not in SCAN_COMMANDS:
+                return
+            if dict(self.state.fields).get("SD Card") != "Not Connected":
+                self.state = DiagnosticState("Scan needs an identified ESP32 with no capture card",
+                                             self.state.fields, self.state.lines)
+                return
+            self.cancel_scan.clear()
+            self.pending = mode
+        self.wake.set()
+
+    def stop_scan(self):
+        with self.lock:
+            if self.pending in SCAN_COMMANDS:
+                self.pending = ""
+            self.cancel_scan.set()
 
     def run(self):
         previous = None
         while not self.stop.is_set():
             ports = bridges()
             with self.lock:
-                query = len(ports) == 1 and (ports != previous or self.pending)
-                self.pending = False
-                self.active = query
+                request = (self.pending or ("info" if ports != previous else "")) if len(ports) == 1 else ""
+                if ports != previous and request in SCAN_COMMANDS:
+                    request = "info"
+                self.pending = ""
+                self.active = bool(request)
                 baud = self.baud
-            if query:
+            if request in SCAN_COMMANDS:
+                fields, lines = self.state.fields, self.state.lines
+
+                def publish(records):
+                    if not self.state.scanning or self.state.observations != records:
+                        self.state = DiagnosticState("Scanning…", fields, lines, request, True, records)
+
+                publish(())
+                try:
+                    scan(request, baud, self.cancel_scan, publish)
+                    status = "Scan stopped"
+                except OSError as error:
+                    status = str(error)
+                finally:
+                    with self.lock:
+                        self.active = False
+                self.state = DiagnosticState(status, fields, lines, request, False, self.state.observations)
+            elif request:
                 self.state = DiagnosticState("Reading firmware information…")
                 try:
                     fields, lines = identify(baud, self.stop)
@@ -178,5 +332,6 @@ class Diagnostics:
 
     def close(self):
         self.stop.set()
+        self.cancel_scan.set()
         self.wake.set()
-        self.worker.join(.25)
+        self.worker.join(1.25)

@@ -32,4 +32,18 @@ Phase 1 verified USB enumeration and userspace access. The ESP32 was left runnin
 
 The attached ESP32 DevKit V1 has an ESP-WROOM-32 module and the CP2102 bridge described above. Its existing firmware replied at 115200 baud and identified itself as Marauder v1.21.1 with the `ESP32 LDDB` firmware target. The target name comes from the flashed build.
 
-Open Icarus with the USB cable connected to see the Device screen. Start opens diagnostics from the visual menu. Left and Right switch between Device and Serial log. A requests identification again, Select cycles baud rates, X exports the redacted response to `MUOS/diagnostics/icarus-device.txt`, and B returns to the visual menu. Identification runs once when the bridge is detected and again after re-enumeration. The current command surface is firmware identification.
+Icarus opens directly to a D-pad dashboard inspired by [ESP32 Marauder Desktop](https://github.com/0xsys/ESP32-Marauder-Desktop). The handheld implementation reuses Python, SDL2, and the CP2102 transport. Device, Wi-Fi, Bluetooth, and Console are separate pages. A refreshes device information or starts and stops an eight-second scan. B returns to the dashboard and stops an active scan. X exports results to `MUOS/diagnostics`, with radio addresses excluded from CSV exports. Identification runs once when the bridge is detected and again after re-enumeration.
+
+## Feature checklist
+
+| Feature | Status | Compatibility, changes, and limitations |
+| --- | --- | --- |
+| USB firmware information | COMPLETE | CP2102 at 115200 baud. The installed v1.21.1 firmware returned the ESP32 LDDB target through `icarus_usb.py`. |
+| Wi-Fi access-point inventory | IMPLEMENTED | The ESP32's 2.4 GHz receiver returned beacon records with SSID, BSSID, channel, and RSSI. The dashboard handles bounded live updates in `sharky.py` and `icarus_usb.py`. Channel labels reflect observed APs. Full spectrum measurements remain outside this feature. |
+| BLE discovery | IMPLEMENTED | The original ESP32 returned advertisement observations with RSSI. The installed build uses active BLE discovery, which can request scan responses. The view shows an address only when the firmware returns one. It does not infer a device type from a name. |
+| Result export and non-blocking scans | IMPLEMENTED | A separate worker reads serial data. It allows one Wi-Fi or BLE scan at a time and waits for the firmware stop acknowledgement. The result set is limited to 64 records. CSV exports names, RSSI, and channels. A physical unplug during a scan remains to be tested. |
+| Wi-Fi client or probe tracking and broad frame capture | Out of scope | The handheld implementation surfaces access-point observations and BLE device discovery. |
+| Beacon generation and authentication or association stress | Out of scope | The handheld command list covers identification, AP and BLE discovery, and stopping an active scan. |
+| Additional bands and external radios | UNSUPPORTED | The fitted ESP-WROOM-32 has a shared 2.4 GHz radio and the specified board has no external radio or GPS module. |
+
+Icarus uses the already flashed firmware and sends only the fixed diagnostic requests. The handheld client is built and tested independently of firmware compilation. [ESP32 radio coexistence documentation](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-guides/coexist.html)

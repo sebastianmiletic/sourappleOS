@@ -41,6 +41,26 @@ active = Path("/opt/muos/config/theme/active")
 if root.is_dir() and active.is_file() and active.read_text().strip() == "mugar":
     update(active, "sourapple")
 
+youtube = Path("/mnt/mmc/MUOS/application/YouTube")
+if (youtube / "mux_launch.sh").is_file() and (root / "explorer/home_pins.py").is_file():
+    import sys
+    sys.path.insert(0, str(root / "explorer"))
+    import home_pins
+
+    youtube_pin = root / "home-slide/.youtube-pin"
+    if not youtube_pin.exists():
+        pins = home_pins.records()
+        order = home_pins.order_values(home_pins.layout(), pins)
+        if not any(kind == "app" and path == youtube for kind, path, _ in pins.values()):
+            try:
+                home_pins.toggle("app", youtube, "YouTube")
+            except ValueError:
+                pass  # The existing pin slots are all occupied.
+            else:
+                youtube_pin.touch()
+        else:
+            youtube_pin.touch()
+
 # muOS's DVD screensaver uses the theme's 640x480/image/screensaver.png asset.
 saver_type = Path("/opt/muos/config/settings/power/saver_type")
 if saver_type.is_file():

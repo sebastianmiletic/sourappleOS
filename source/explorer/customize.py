@@ -320,7 +320,7 @@ class Customize:
                     STYLES[self.style], FONTS[self.font], FONT_SIZES[FONT_SIZE_VALUES.index(self.font_size)])
         for i, (name, value) in enumerate(zip(OPTIONS, settings)):
             x = 18 + i * 153
-            screen.box(x, 382, 145, 53, (54, 68, 100) if self.row == 2 and self.option == i else (31, 38, 55))
+            screen.rounded(x, 382, 145, 53, 10, (54, 68, 100) if self.row == 2 and self.option == i else (31, 38, 55))
             screen.text(name, x + 9, 385, 17, max_width=126)
             screen.text(value, x + 9, 413, 13, (174, 185, 211), max_width=126)
         instructions = "A Move     X Remove     Y Tiles     Up / Down Sections"
@@ -342,33 +342,29 @@ class Customize:
         entries = self.popup_entries()
         if self.popup == OPTIONS[0]:
             start = (self.choice // 6) * 6
-            screen.box(15, 53, 610, 374, (20, 24, 36))
-            screen.box(15, 53, 610, 374, (83, 92, 116), frame=True)
+            screen.rounded(15, 53, 610, 374, 14, (20, 24, 36))
             screen.text("Wallpaper", 31, 66, 23)
             for i in range(start, min(start + 6, len(entries))):
                 row, col = divmod(i - start, 3)
                 x, y = 31 + col * 195, 106 + row * 139
                 chosen = i == self.choice
-                screen.box(x, y, 187, 128, (50, 59, 81) if chosen else (34, 40, 55))
+                screen.rounded(x, y, 187, 128, 9, (86, 104, 145) if chosen else (34, 40, 55))
                 if self.wallpapers[i] != "-":
                     screen.image(HOME / "wallpapers" / self.wallpapers[i], x + 4, y + 4, 179, 98)
                 screen.text(entries[i], x + 8, y + 105, 15, max_width=172)
-                if chosen:
-                    screen.box(x, y, 187, 128, (155, 192, 234), frame=True)
             screen.text(self.message or f"{self.choice+1}/{len(entries)}     A Choose     X Import     B Back", 31, 390, 15)
             return
         visible = min(len(entries), 10)
         start = min(max(0, self.choice - 4), len(entries) - visible)
         height = visible * 33 + 81
         top = (480 - height) // 2
-        screen.box(136, top, 368, height, (22, 31, 42))
-        screen.box(136, top, 368, height, (67, 98, 119), frame=True)
+        screen.rounded(136, top, 368, height, 14, (22, 31, 42))
         screen.text(self.popup, 152, top + 10, 20)
         for index in range(start, start + visible):
             entry = entries[index]
             y = top + 42 + 33 * (index - start)
             if index == self.choice:
-                screen.box(147, y, 346, 31, (50, 97, 120))
+                screen.rounded(147, y, 346, 31, 8, (50, 82, 106))
             if self.popup == "Header":
                 self.draw_icon(index, 157, y + 2)
             screen.text(entry, 196 if self.popup == "Header" else 156, y + 5, 17)

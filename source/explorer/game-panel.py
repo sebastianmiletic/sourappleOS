@@ -275,9 +275,11 @@ def draw_panel(screen, tab, selection, cpu, label, options=(), game_selection=0,
             rounded(screen, x, 12, 48, 34, 7, FOCUS)
         icon(screen, symbol, x + 12, 17, 24)
     screen.text(time.strftime("%H:%M"), 216, 19, 17)
-    icon(screen, "battery", 286, 17, 22)
+    charging = gfx.charging()
+    icon(screen, "battery-charge" if charging else "battery", 286, 17, 22)
     battery = gfx.battery()
-    screen.text(f"{battery}%" if battery is not None else "—", 352, 19, 17, align="right")
+    screen.text(f"{battery}%" if battery is not None else "—", 352, 19, 17,
+                (94, 222, 151) if charging else (234, 233, 235), align="right")
     for y in (54, 433):
         screen.draw_line(20, y, 355, y, EDGE)
     hint = "L/R Tabs     A Select     B Back" if options else "D-pad Adjust     A Select     B Back"
@@ -421,6 +423,8 @@ def panel(emulator, restore_play, session, route_fd=None, psp_keys=False, audio_
     elif session == "game":
         options.extend((("Emulator settings & saves", "game-settings"), ("Quit game", "exit-game")))
     elif session == "app" and options:
+        if emulator == "Mustard Terminal":
+            options.append(("Terminal settings", "terminal-settings"))
         options.append(("Quit app", "exit"))
     label = {"ppsspp": "PPSSPP", "drastic": "Nintendo DS"}.get(session, emulator)
     tab = selection = game_selection = 0
@@ -590,6 +594,7 @@ def monitor(emulator, argv):
     environment = dict(os.environ, SOURAPPLE_PANEL_OWNER="1")
     owner = os.getppid()
     game = emulator in ("Game", "Nintendo DS", "PPSSPP", "Pickles")
+    terminal = emulator == "Mustard Terminal" and Path(argv[0]).name == "sourapple-muxterm"
     home_route = None
     psp_keyboard = None
     if game:
@@ -683,6 +688,8 @@ def monitor(emulator, argv):
                         open_native("menu")
                 elif action == "psp-quit":
                     quit_psp(emulator_pid, child.pid, psp_keyboard)
+                elif action == "terminal-settings" and terminal:
+                    child.send_signal(signal.SIGUSR1)
                 elif action in PSP_KEYS and psp_keyboard is not None:
                     keyboard_press(psp_keyboard, PSP_KEYS[action])
                 elif action == "exit-game":
@@ -717,6 +724,22 @@ def monitor(emulator, argv):
                         gesture.handle("home")
                 if last_press is not None and time.monotonic() - last_press > .55:
                     last_press = None
+                    if emulator == "muOS menu":
+                        continue
+                    session, emulator_pid = inspect_session(child.pid, emulator)
+                    if session == "ppsspp":
+                        quit_psp(emulator_pid, child.pid, psp_keyboard)
+                    elif session == "drastic":
+                        PSP_RETURN_HOME.touch()
+                        open_native("menu", "start")
+                    elif game and pickles_state():
+                        PSP_RETURN_HOME.touch()
+                        pickles_command("quit")
+                    else:
+                        if game:
+                            PSP_RETURN_HOME.touch()
+                        # Give the child a chance to close its own resources.
+                        group_signal(signal.SIGTERM)
             else:
                 try:
                     return child.wait(timeout=.25)
@@ -742,7 +765,8 @@ def monitor(emulator, argv):
 
 
 PANEL_COMMANDS = {20: "quicksave", 21: "quickload", 22: "quit", 23: "game-settings", 24: "exit",
-                  25: "drastic-quit", 26: "psp-save", 27: "psp-load", 28: "psp-slot", 29: "psp-quit", 30: "exit-game"}
+                  25: "drastic-quit", 26: "psp-save", 27: "psp-load", 28: "psp-slot", 29: "psp-quit", 30: "exit-game",
+                  31: "terminal-settings"}
 
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, lambda _sig, _frame: signal.raise_signal(signal.SIGINT))
