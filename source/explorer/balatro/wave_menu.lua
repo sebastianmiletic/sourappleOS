@@ -10,6 +10,7 @@ local saves = '/mnt/mmc/ports/balatro/saves/'
 local helper = '/mnt/mmc/MUOS/theme/sourapple/explorer/balatro/mods.py'
 local localMods, notice, task = {}, '', nil
 local restartPending = false
+local quitFocus
 local choices = {'Resume', 'Balatro options', 'Mods', 'Quit game'}
 local musicFocus = 2
 local transport = {'previous', 'music', 'next'}
@@ -136,6 +137,15 @@ local function goBack()
     else active = false end
 end
 local function go(button)
+    if quitFocus then
+        if button == 'dpup' or button == 'dpleft' then quitFocus = 1
+        elseif button == 'dpdown' or button == 'dpright' then quitFocus = 2
+        elseif button == 'b' then quitFocus = nil
+        elseif button == 'a' then
+            if quitFocus == 2 then love.event.quit() else quitFocus = nil end
+        end
+        return
+    end
     if picker then
         local rows = pickerRows()
         if button == 'b' then picker = nil
@@ -170,7 +180,7 @@ local function go(button)
             elseif index == 3 then
                 tab, index = 'mods', 1
                 run('list')
-            elseif index == 4 then love.event.quit() end
+            elseif index == 4 then quitFocus = 1 end
         elseif tab == 'mods' then
             if index == 1 then tab, index = 'catalogue', 1
             elseif list[index] == 'Restart Balatro' then
@@ -186,6 +196,7 @@ local function home()
     if now - firstTap <= .58 then
         firstTap = -10
         active, tab, index, picker = not active, 'quick', 1, nil
+        quitFocus = nil
         if active and (not networkTask or not networkTask:isRunning()) then
             networkTask=love.thread.newThread(love.filesystem.newFileData(
                 "os.execute('env -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/sh /mnt/mmc/MUOS/theme/sourapple/explorer/quick-status.sh')", 'wave-network.lua'))
@@ -352,6 +363,17 @@ function love.draw()
         text(trackTime(elapsed),66,403,13)
         local finish=trackTime(duration)
         text(finish,342-font[13]:getWidth(finish),403,13)
+    elseif quitFocus then
+        fill(18,89,340,226,{.10,.12,.17,1},10)
+        icon('exit',32,105)
+        text('Quit game?',68,104,21)
+        text('Unsaved progress will be lost.',32,143,16,{.69,.73,.81})
+        for choice, label in ipairs({'Cancel', 'Quit game'}) do
+            local y=190+(choice-1)*54
+            fill(31,y,314,42,choice==quitFocus and {.18,.21,.30,1} or {.06,.07,.11,1},7)
+            text(label,46,y+10,17)
+            if choice==quitFocus then text('A',314,y+10,16) end
+        end
     else
         local title=({pause='Balatro',mods='Installed mods',catalogue='Mod catalogue'})[tab]
         text(title,22,67,21)
@@ -415,6 +437,7 @@ function love.draw()
     local hint = tab == 'quick' and index == 4 and 'Left / Right Choose    A Select    B Back'
         or 'L/R Tabs    A Select    B Back'
     if picker then hint='D-pad Navigate    A Select    B Back' end
+    if quitFocus then hint='D-pad Choose    A Select    B Cancel' end
     text(hint,20,447,14,{.70,.74,.83})
     g.pop()
 end

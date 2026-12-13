@@ -93,6 +93,12 @@ if psp_controls.is_file():
             original = original[:match.start(2)] + (previous + "," if previous else "") + binding + original[match.end(2):]
     update(psp_controls, original)
 
+# The sidebar owns quit confirmation. Keep PPSSPP's normal exit and save handling.
+if psp_controls.parent.is_dir():
+    for config in psp_controls.parent.glob("*ppsspp.ini"):
+        update(config, re.sub(r"(?m)^(AskForExitConfirmationAfterSeconds[ \t]*=[ \t]*)[^\r\n]*",
+                              r"\g<1>0", config.read_text()))
+
 # Pickles has a separate launcher for each special-purpose core. Keep its
 # arguments, environment and normal save/exit handling intact.
 for path in sorted(Path("/opt/muos/script/launch").glob("mu-*.sh")):

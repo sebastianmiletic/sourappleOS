@@ -24,6 +24,7 @@ ART = ROOT.parent / "quick-icons"
 GAME_HOME = Path("/run/sourapple-game-home.sock")
 NATIVE_MENU = Path("/run/sourapple-native-menu")
 PSP_KEYS = {"psp-save": 60, "psp-load": 61, "psp-slot": 62, "psp-quit": 88}
+QUIT_ACTIONS = {"quit", "drastic-quit", "psp-quit", "exit-game", "exit"}
 
 
 def keyboard():
@@ -250,7 +251,8 @@ def draw_game(screen, label, options, selection, metadata):
             screen.text("A", 332, y + 13, 14, align="center")
 
 
-def draw_panel(screen, tab, selection, cpu, label, options=(), game_selection=0, metadata=None, music_focus=1, picker=None):
+def draw_panel(screen, tab, selection, cpu, label, options=(), game_selection=0, metadata=None, music_focus=1,
+               picker=None, quit_focus=None):
     rounded(screen, 0, 0, 376, 480, 12, INK)
     symbols = ("settings", "fps") if options else ("settings",)
     for index, symbol in enumerate(symbols):
@@ -264,13 +266,28 @@ def draw_panel(screen, tab, selection, cpu, label, options=(), game_selection=0,
     screen.text(f"{battery}%" if battery is not None else "—", 352, 19, 17, align="right")
     for y in (54, 433):
         screen.draw_line(20, y, 355, y, EDGE)
-    if tab == 0:
+    hint = "L/R Tabs     A Select     B Back" if options else "D-pad Adjust     A Select     B Back"
+    if quit_focus is not None:
+        title, action = options[game_selection]
+        rounded(screen, 18, 89, 340, 226, 10, (25, 30, 44))
+        icon(screen, "exit", 32, 105, 24)
+        screen.text(f"{title}?", 68, 104, 21)
+        if action != "exit":
+            screen.text("Unsaved progress will be lost.", 32, 143, 16, SLATE)
+        for index, choice in enumerate(("Cancel", title)):
+            y = 190 + index * 54
+            focused = quit_focus == index
+            rounded(screen, 31, y, 314, 42, 7, FOCUS if focused else INK)
+            screen.text(choice, 46, y + 10, 17)
+            if focused:
+                screen.text("A", 325, y + 10, 16, align="right")
+        hint = "D-pad Choose     A Select     B Cancel"
+    elif tab == 0:
         draw_quick(screen, selection, cpu, music_focus)
+        if selection == 3:
+            hint = "Left / Right Choose    A Select    B Back"
     else:
         draw_game(screen, label, options, game_selection, metadata or {})
-    hint = "L/R Tabs     A Select     B Back" if options else "D-pad Adjust     A Select     B Back"
-    if tab == 0 and selection == 3:
-        hint = "Left / Right Choose    A Select    B Back"
     screen.text(hint, 22, 449, 15)
     if picker:
         picker.draw(screen)
@@ -392,6 +409,7 @@ def panel(emulator, restore_play, session, route_fd=None, psp_keys=False):
         options.append(("Quit app", "exit"))
     label = {"ppsspp": "PPSSPP", "drastic": "Nintendo DS"}.get(session, emulator)
     tab = selection = game_selection = 0
+    quit_focus = None
     music_focus = 1
     picker = ConnectivityPicker()
     from photos import ScreenshotChord, trigger_capture
@@ -427,12 +445,26 @@ def panel(emulator, restore_play, session, route_fd=None, psp_keys=False):
                             dirty = True
                         continue
                     # Leave on release so the resumed app never sees a stray Back.
-                    if value == 0 and ((mapped == "back" and not picker.kind) or (mapped == "select" and tab == 1 and not picker.kind)
-                                       or (mapped == "home" and time.monotonic() > can_close)):
-                        running = False
-                        if mapped == "select" and tab == 1 and options[game_selection][1]:
-                            return options[game_selection][1]
-                        break
+                    if value == 0:
+                        if mapped == "home" and time.monotonic() > can_close:
+                            running = False
+                            break
+                        if quit_focus is not None and mapped in ("back", "select"):
+                            if mapped == "select" and quit_focus == 1:
+                                return options[game_selection][1]
+                            quit_focus = None
+                            dirty = True
+                            continue
+                        if mapped == "select" and tab == 1:
+                            action = options[game_selection][1]
+                            if action in QUIT_ACTIONS:
+                                quit_focus = 0
+                                dirty = True
+                                continue
+                            return action
+                        if mapped == "back":
+                            running = False
+                            break
                     if value == 1:
                         key = mapped
                 elif kind == 3 and code in HAT and value:
@@ -440,6 +472,11 @@ def panel(emulator, restore_play, session, route_fd=None, psp_keys=False):
                 if picker.kind:
                     if key:
                         picker.handle(key)
+                elif quit_focus is not None:
+                    if key in ("up", "left"):
+                        quit_focus = 0
+                    elif key in ("down", "right"):
+                        quit_focus = 1
                 elif options and key in ("prev_tab", "next_tab"):
                     tab = (tab + (1 if key == "next_tab" else -1)) % 2
                 elif key in ("up", "down") and tab == 1:
@@ -465,7 +502,8 @@ def panel(emulator, restore_play, session, route_fd=None, psp_keys=False):
                 next_sample = now + 1
                 dirty = True
             if dirty:
-                draw_panel(screen, tab, selection, cpu, label, options, game_selection, metadata, music_focus, picker)
+                draw_panel(screen, tab, selection, cpu, label, options, game_selection, metadata, music_focus, picker,
+                           quit_focus)
                 if read_pixels(screen.renderer, None, format_id, pixels, stride) != 0:
                     raise RuntimeError(gfx.error())
                 # Composite just the panel. Keep the original app visible elsewhere.
