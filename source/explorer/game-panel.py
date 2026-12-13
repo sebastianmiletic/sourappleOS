@@ -15,6 +15,7 @@ import time
 
 import display as gfx
 from connectivity import read_rows
+from game_audio import isolate_game_audio
 
 ROOT = Path(__file__).resolve().parent
 SYSTEM = Path("/sys/class/graphics/fb0")
@@ -579,22 +580,23 @@ def monitor(emulator, argv):
                 return
             result = None
             session = inspect_session(child.pid, emulator)
-            try:
-                group_signal(signal.SIGSTOP)
-                environment = os.environ.copy()
-                environment.pop("LD_LIBRARY_PATH", None)
-                environment.pop("LD_PRELOAD", None)
-                with open("/tmp/sourapple-game-panel.log", "a") as log:
-                    route_fd = home_route.fileno() if home_route else -1
-                    result = subprocess.run(
-                        [sys.executable, __file__, "--panel", emulator, str(int(was_playing)), session,
-                         str(route_fd), str(int(psp_keyboard is not None))],
-                        env=environment, stderr=log, check=False,
-                        pass_fds=(route_fd,) if route_fd >= 0 else ())
-            except OSError as error:
-                print(f"Game overlay unavailable: {error}", file=sys.stderr)
-            finally:
-                group_signal(signal.SIGCONT)
+            with isolate_game_audio(child.pid):
+                try:
+                    group_signal(signal.SIGSTOP)
+                    environment = os.environ.copy()
+                    environment.pop("LD_LIBRARY_PATH", None)
+                    environment.pop("LD_PRELOAD", None)
+                    with open("/tmp/sourapple-game-panel.log", "a") as log:
+                        route_fd = home_route.fileno() if home_route else -1
+                        result = subprocess.run(
+                            [sys.executable, __file__, "--panel", emulator, str(int(was_playing)), session,
+                             str(route_fd), str(int(psp_keyboard is not None))],
+                            env=environment, stderr=log, check=False,
+                            pass_fds=(route_fd,) if route_fd >= 0 else ())
+                except OSError as error:
+                    print(f"Game overlay unavailable: {error}", file=sys.stderr)
+                finally:
+                    group_signal(signal.SIGCONT)
             if result is None:
                 return
             action = PANEL_COMMANDS.get(result.returncode)
