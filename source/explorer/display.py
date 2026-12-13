@@ -75,19 +75,20 @@ def read(path, fallback=""):
 
 
 def battery():
-    for entry in Path("/sys/class/power_supply").glob("*/capacity"):
+    supplies = Path("/sys/class/power_supply")
+    for entry in (supplies / "axp2202-battery/capacity", *supplies.glob("*/capacity")):
         value = read(entry)
-        if value.isdigit():
-            return min(100, int(value))
+        if value.isdigit() and 0 <= int(value) <= 100:
+            return int(value)
     return None
 
 
 def charging():
-    for supply in Path("/sys/class/power_supply").glob("*/online"):
-        if read(supply.with_name("type")) in ("USB", "USB_C", "USB_PD", "Mains"):
-            if read(supply) == "1":
-                return any(read(path) != "Full" for path in Path("/sys/class/power_supply").glob("*/status"))
-    return any(read(path) == "Charging" for path in Path("/sys/class/power_supply").glob("*/status"))
+    supplies = Path("/sys/class/power_supply")
+    online = read(supplies / "axp2202-usb/online")
+    if online in ("0", "1"):
+        return online == "1" and read(supplies / "axp2202-battery/status") != "Full"
+    return any(read(path) == "Charging" for path in supplies.glob("*/status"))
 
 
 def network():

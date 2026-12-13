@@ -229,7 +229,10 @@ static int status_read(const char *path, char *value, const size_t capacity) {
 
 static long status_number(const char *path) {
     char value[48];
-    return status_read(path, value, sizeof(value)) ? strtol(value, NULL, 10) : -1;
+    if (!status_read(path, value, sizeof(value))) return -1;
+    char *end;
+    const long number = strtol(value, &end, 10);
+    return end != value && !*end ? number : -1;
 }
 
 static int charging_now(void) {
