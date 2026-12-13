@@ -149,6 +149,19 @@ def icarus_glyph(kind):
         pen.rounded_rectangle((25, 39, 135, 121), 12, outline=ink, width=6)
         pen.line(((46, 65), (61, 79), (46, 93)), fill=ink, width=6, joint="curve")
         pen.line((75, 94, 111, 94), fill=ink, width=6)
+    elif kind == "gps":
+        pen.line(((80, 123), (53, 87), (48, 72)), fill=ink, width=6)
+        pen.arc((48, 39, 112, 105), 175, 365, fill=ink, width=6)
+        pen.line(((112, 72), (107, 87), (80, 123)), fill=ink, width=6)
+        pen.ellipse((69, 61, 91, 83), outline=ink, width=5)
+    elif kind == "recon":
+        pen.ellipse((38, 38, 122, 122), outline=ink, width=5)
+        pen.ellipse((55, 55, 105, 105), outline=ink, width=4)
+        pen.line((80, 80, 116, 50), fill=ink, width=6)
+        pen.ellipse((75, 75, 85, 85), fill=ink)
+    elif kind == "reboot":
+        pen.arc((42, 42, 118, 118), 0, 305, fill=ink, width=7)
+        pen.line(((109, 43), (110, 64), (90, 63)), fill=ink, width=6, joint="curve")
     else:
         pen.ellipse((37, 37, 123, 123), outline=ink, width=6)
         pen.arc((65, 54, 94, 83), 182, 81, fill=ink, width=6)
@@ -161,8 +174,11 @@ icarus_cards = (
     ("icarus-device", None, "Device", "Firmware and USB"),
     ("icarus-wifi", None, "Wi-Fi", "Access points and channels"),
     ("icarus-bluetooth", None, "Bluetooth", "Discover BLE devices"),
+    ("icarus-gps", None, "GPS", "Receiver status"),
+    ("icarus-recon", None, "Recon", "Wi-Fi and BLE inventory"),
     ("icarus-console", None, "Console", "Commands and replies"),
     ("icarus-help", None, "Help", "Command reference"),
+    ("icarus-reboot", None, "Reboot", "Restart the ESP32"),
 )
 app_glyphs.update({name: icarus_glyph(name.removeprefix("icarus-")) for name, *_ in icarus_cards})
 

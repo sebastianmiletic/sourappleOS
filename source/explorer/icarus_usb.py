@@ -29,12 +29,16 @@ READ_COMMANDS = {
     "channel": "Read the firmware's current Wi-Fi channel",
     "list -a": "Read the firmware's access point inventory",
     "list -b": "Read the firmware's BLE inventory",
+    "recon status": "Read the firmware's native Recon state",
+    "settings": "Read the firmware's settings",
+    "help": "Read the firmware's diagnostic help entries",
 }
 COMMANDS = {
     **READ_COMMANDS,
     "sniffbeacon": "Start a bounded Wi-Fi access point scan",
     "sniffbt": "Start a bounded BLE discovery scan",
     "stopscan": "Stop the active scan and wait for its reply",
+    "reboot": "Restart the ESP32 from the Reboot tile",
 }
 
 
@@ -196,7 +200,8 @@ def console_read(command, baud, stop):
         send(wire + b"\n")
         buffer = bytearray()
         deadline = time.monotonic() + 2.2
-        while not stop.is_set() and time.monotonic() < deadline and len(buffer) < MAX_REPLY:
+        limit = 8192 if command == "help" else MAX_REPLY
+        while not stop.is_set() and time.monotonic() < deadline and len(buffer) < limit:
             buffer.extend(read(100))
             if machine:
                 frame = machine_info(buffer, transaction)
@@ -210,7 +215,15 @@ def console_read(command, baud, stop):
                 echo = "#" + command
                 if echo in reply:
                     output = reply[reply.index(echo) + 1:]
-                    return tuple(MAC.sub("[address hidden]", line)[:110] for line in output if line) or ("No rows returned",)
+                    if command == "help":
+                        advertised = {line.split(maxsplit=1)[0] for line in output if line}
+                        if not {"sniffbeacon", "sniffbt", "list"}.issubset(advertised):
+                            continue
+                        return tuple(f"{name} · {note}"[:110] for name, note in COMMANDS.items()
+                                     if name.split()[0] in advertised) or ("No diagnostic entries advertised",)
+                    return tuple(MAC.sub("[address hidden]", line)[:110] for line in output
+                                 if line and not (command == "settings" and re.search(
+                                     r"pass(word|phrase)?|secret|token|credential", line, re.I))) or ("No rows returned",)
     raise UsbError("Request cancelled" if stop.is_set() else "Timed out waiting for the firmware reply")
 
 @dataclass(frozen=True)
@@ -331,6 +344,7 @@ class DiagnosticState:
     activity: tuple = ()
     console: tuple = ()
     console_status: str = ""
+    recon_status: str = ""
 
     def result(self, mode):
         return self.wifi if mode == "wifi" else self.ble
@@ -378,9 +392,31 @@ class Diagnostics:
 
     def stop_scan(self):
         with self.lock:
-            if self.pending in SCAN_COMMANDS:
+            if self.pending in SCAN_COMMANDS or self.pending == "recon":
                 self.pending = ""
             self.cancel_scan.set()
+
+    def start_recon(self):
+        with self.lock:
+            if self.active or self.pending:
+                return "Wait for the current request to finish"
+            fields = dict(self.state.fields)
+            if fields.get("Version") != "v1.21.1" or fields.get("SD Card") != "Not Connected":
+                return "Recon needs a verified ESP32 with no SD card"
+            self.cancel_scan.clear()
+            self.pending = "recon"
+        self.wake.set()
+        return ""
+
+    def reboot(self):
+        with self.lock:
+            if self.active or self.pending:
+                return "Wait for the current request to finish"
+            if dict(self.state.fields).get("Version") != "v1.21.1":
+                return "Connect a verified Marauder v1.21.1 device"
+            self.pending = "reboot"
+        self.wake.set()
+        return ""
 
     def execute(self, command):
         if command == "stopscan":
@@ -390,6 +426,8 @@ class Diagnostics:
             return ""
         if command not in COMMANDS:
             return "Command unavailable in Icarus"
+        if command == "reboot":
+            return "Open the Reboot tile to confirm"
         with self.lock:
             if self.active or self.pending:
                 return "Wait for the current request to finish"
@@ -411,46 +449,85 @@ class Diagnostics:
             changes["activity"] = (*self.state.activity, message)[-24:]
         self.state = replace(self.state, **changes)
 
+    def run_discovery(self, mode, baud, combined=False):
+        label = "Wi-Fi" if mode == "wifi" else "Bluetooth"
+
+        def publish(records):
+            if self.state.result(mode).observations != records:
+                self.update(**{mode: ScanResult("Scanning…", records)})
+
+        self.update(f"{label} inventory started", active_scan=mode, console_status=f"{label} discovery running…",
+                    console=(*self.state.console, "$ " + SCAN_COMMANDS[mode].decode().strip())[-48:],
+                    **{mode: ScanResult("Scanning…")})
+        if combined:
+            self.update(recon_status=f"Recon · {label} discovery")
+        complete = False
+        try:
+            cached = scan(mode, baud, self.cancel_scan, publish)
+            if not self.state.result(mode).observations and not self.cancel_scan.wait(.35):
+                self.update(**{mode: ScanResult("Scanning again…")})
+                cached = scan(mode, baud, self.cancel_scan, publish)
+            records = self.state.result(mode).observations
+            status = f"{len(records)} found" if records else "No observations this scan"
+            if cached:
+                status = f"{len(records)} in device cache"
+            if self.cancel_scan.is_set():
+                status = f"Stopped · {status}"
+            complete = True
+        except OSError as error:
+            status = str(error)
+        self.update(f"{label} · {status}", console_status=f"{label} · {status}",
+                    console=(*self.state.console, f"{label} · {status}")[-48:],
+                    **{mode: replace(self.state.result(mode), status=status)})
+        return complete
+
+    def restart_board(self, baud):
+        self.update(status="Restarting ESP32…", fields=(), lines=(), wifi=ScanResult(), ble=ScanResult(), recon_status="")
+        try:
+            with serial_link(baud) as (send, _read):
+                send(b"reboot\n")
+            error = "Firmware did not return after reboot"
+            for _ in range(3):
+                if self.stop.wait(1.1):
+                    return
+                try:
+                    fields, lines = identify(baud, self.stop)
+                    self.update("Reboot sent and firmware identified again", status="Connected · CP2102",
+                                fields=fields, lines=lines)
+                    return
+                except OSError:
+                    continue
+        except OSError as exc:
+            error = str(exc)
+        self.update(error, status=error)
+
     def run(self):
         previous = None
         while not self.stop.is_set():
             ports = bridges()
             with self.lock:
                 request = (self.pending or ("info" if ports != previous else "")) if len(ports) == 1 else ""
-                if ports != previous and (request in SCAN_COMMANDS or isinstance(request, tuple)):
+                if len(ports) == 1 and ports != previous and request != "info":
                     request = "info"
                 self.pending = ""
                 self.active = bool(request)
                 baud = self.baud
-            if request in SCAN_COMMANDS:
-                label = "Wi-Fi" if request == "wifi" else "Bluetooth"
-
-                def publish(records):
-                    if self.state.result(request).observations != records:
-                        self.update(**{request: ScanResult("Scanning…", records)})
-
-                self.update(f"{label} inventory started", active_scan=request,
-                            console_status=f"{label} discovery running…",
-                            console=(*self.state.console, "$ " + SCAN_COMMANDS[request].decode().strip())[-48:],
-                            **{request: ScanResult("Scanning…")})
-                try:
-                    cached = scan(request, baud, self.cancel_scan, publish)
-                    if not self.state.result(request).observations and not self.cancel_scan.wait(.35):
-                        self.update(**{request: ScanResult("Scanning again…")})
-                        cached = scan(request, baud, self.cancel_scan, publish)
-                    records = self.state.result(request).observations
-                    status = f"{len(records)} found" if records else "No observations this scan"
-                    if cached:
-                        status = f"{len(records)} in device cache"
-                    if self.cancel_scan.is_set():
-                        status = f"Stopped · {status}"
-                except OSError as error:
-                    status = str(error)
+            if request in SCAN_COMMANDS or request == "recon":
+                if request == "recon":
+                    self.update(wifi=ScanResult(), ble=ScanResult())
+                    complete = self.run_discovery("wifi", baud, combined=True)
+                    if complete and not self.cancel_scan.is_set():
+                        complete = self.run_discovery("ble", baud, combined=True)
+                    status = "Recon stopped" if self.cancel_scan.is_set() else "Recon complete" if complete else "Recon interrupted"
+                    self.update(status, recon_status=status)
+                else:
+                    self.run_discovery(request, baud)
                 with self.lock:
-                    self.update(f"{label} · {status}", active_scan="",
-                                console_status=f"{label} · {status}",
-                                console=(*self.state.console, f"{label} · {status}")[-48:],
-                                **{request: replace(self.state.result(request), status=status)})
+                    self.update(active_scan="")
+                    self.active = False
+            elif request == "reboot":
+                self.restart_board(baud)
+                with self.lock:
                     self.active = False
             elif isinstance(request, tuple):
                 _, command = request
@@ -468,7 +545,7 @@ class Diagnostics:
             elif request:
                 with self.lock:
                     if ports != previous:
-                        self.update(wifi=ScanResult(), ble=ScanResult(), console=(), console_status="")
+                        self.update(wifi=ScanResult(), ble=ScanResult(), console=(), console_status="", recon_status="")
                     self.update(status="Reading firmware information…", fields=(), lines=())
                 try:
                     fields, lines = identify(baud, self.stop)
@@ -482,7 +559,7 @@ class Diagnostics:
                 status = "ESP32 disconnected" if not ports else "Connect only one CP2102"
                 with self.lock:
                     self.update(status, status=status, fields=(), lines=(),
-                                wifi=ScanResult(), ble=ScanResult(), console=(), console_status="")
+                                wifi=ScanResult(), ble=ScanResult(), console=(), console_status="", recon_status="")
             previous = ports
             self.wake.wait(.65)
             self.wake.clear()

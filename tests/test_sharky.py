@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source/explorer"))
 import sharky
-from icarus_usb import Observation, UsbError, cached_inventory, console_read, machine_info, parse_observation
+from icarus_usb import DiagnosticState, Observation, ScanResult, UsbError, cached_inventory, console_read, machine_info, parse_observation
 from threading import Event
 from contextlib import nullcontext
 
@@ -18,7 +18,6 @@ class IcarusTests(unittest.TestCase):
         self.app = sharky.Sharky(Mock())
 
     def test_wi_fi_action_is_fixed_to_inventory(self):
-        self.app.handle("down")
         self.app.handle("select")
         self.app.handle("select")
         self.usb.toggle_scan.assert_called_once_with("wifi")
@@ -27,9 +26,8 @@ class IcarusTests(unittest.TestCase):
         self.assertIsNone(self.app.page)
 
     def test_device_refresh_and_baud_controls(self):
-        self.app.handle("select")
-        self.app.handle("select")
-        self.usb.refresh.assert_called_once_with()
+        self.app.page = sharky.DEVICE
+        self.usb.state = DiagnosticState()
         self.app.handle("native")
         self.usb.refresh.assert_called_with(step=1)
 
@@ -40,24 +38,46 @@ class IcarusTests(unittest.TestCase):
     def test_carousel_wraps_and_opens_the_focused_tile(self):
         with patch("sharky.time.monotonic", return_value=2.0):
             self.app.handle("left")
-        self.assertEqual(self.app.selection, sharky.HELP)
+        self.assertEqual(self.app.selection, sharky.REBOOT)
         self.assertAlmostEqual(self.app.slide_position(2.0), 0)
-        self.assertEqual(self.app.slide_position(3.0), sharky.HELP)
+        self.assertEqual(self.app.slide_position(3.0), sharky.REBOOT)
         self.assertIsNone(self.app.slide_started)
         self.app.handle("select")
-        self.assertEqual(self.app.page, sharky.HELP)
+        self.assertEqual(self.app.page, sharky.REBOOT)
         self.app.handle("back")
-        self.assertEqual(self.app.selection, sharky.HELP)
+        self.assertEqual(self.app.selection, sharky.REBOOT)
 
     def test_carousel_honors_reduced_motion(self):
         self.app.reduce_motion = True
         self.app.handle("right")
         self.app.draw_carousel()
         art, x, _, width, _ = self.app.screen.image.call_args.args
-        self.assertEqual(art.name, "icarus-wifi.png")
+        self.assertEqual(art.name, "icarus-bluetooth.png")
         self.assertEqual(x + width / 2, 320)
         self.assertIsNone(self.app.slide_started)
 
+    def test_reboot_confirmation_defaults_to_cancel(self):
+        self.app.page = sharky.REBOOT
+        self.usb.state = DiagnosticState()
+        self.app.handle("select")
+        self.app.handle("select")
+        self.usb.reboot.assert_not_called()
+        self.app.handle("select")
+        self.app.handle("down")
+        self.app.handle("select")
+        self.usb.reboot.assert_called_once()
+
+    def test_observation_details_scroll_to_result_and_keep_focus_on_back(self):
+        self.app.page = sharky.WIFI
+        observations = tuple(Observation(f"Network {i}", -60, 6, f"address {i}") for i in range(12))
+        self.usb.state = DiagnosticState(wifi=ScanResult("12 found", observations))
+        for _ in range(16):
+            self.app.handle("down")
+        self.app.handle("select")
+        self.assertEqual(self.app.detail[0], "Network 11")
+        self.app.handle("back")
+        self.assertIsNone(self.app.detail)
+        self.assertEqual(self.app.cursor, 16)
     def test_observation_fields_and_optional_address(self):
         ap = parse_observation("wifi", b"> -61 Ch: 6 01:02:03:04:05:06 ESSID: Lab network\r")
         self.assertEqual((ap.name, ap.channel, ap.rssi), ("Lab network", 6, -61))
@@ -111,6 +131,16 @@ class IcarusTests(unittest.TestCase):
                 patch("icarus_usb.time.monotonic", side_effect=(0, .01, 3)):
             with self.assertRaisesRegex(UsbError, "Timed out"):
                 console_read("list -a", 115200, Event())
+
+    def test_help_waits_for_inventory_commands_and_filters_other_entries(self):
+        send = Mock()
+        read = Mock(side_effect=[b"#help\r\nchannel [-s <channel>]\r\n> ",
+                                 b"sniffbeacon\r\nlist -a\r\nsniffbt\r\nattack\r\n> "])
+        with patch("icarus_usb.serial_link", return_value=nullcontext((send, read))):
+            lines = console_read("help", 115200, Event())
+        self.assertEqual(len(lines), 5)
+        self.assertTrue(any(line.startswith("sniffbeacon ") for line in lines))
+        self.assertFalse(any(line.startswith("attack ") for line in lines))
 
     def test_help_opens_console_with_selected_command(self):
         self.app.page = sharky.HELP
