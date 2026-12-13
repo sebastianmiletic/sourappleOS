@@ -1,5 +1,6 @@
 """Rasterize the supplied logo and small controller UI assets for muOS."""
 import argparse
+import json
 import math
 import random
 import wave as wav
@@ -216,6 +217,21 @@ for wallpaper in sorted((project / "assets/wallpapers").glob("*.jpg")):
     with Image.open(wallpaper) as image:
         image.convert("RGB").save(walls / f"wall-{wallpaper.stem}.png", optimize=True)
 
+with Image.open(project / "assets/icarus1.jpg") as photo:
+    icarus = ImageOps.exif_transpose(photo).convert("RGB")
+left, top, right, bottom = icarus.convert("L").point(lambda value: 255 if value >= 45 else 0).getbbox()
+icarus = icarus.crop((left - 16, top - 16, right + 16, bottom + 16))
+
+
+def icarus_frame(size):
+    art = ImageOps.contain(icarus, size, Image.Resampling.LANCZOS)
+    canvas = Image.new("RGB", size)
+    canvas.paste(art, ((size[0] - art.width) // 2, (size[1] - art.height) // 2))
+    return canvas
+
+
+icarus_frame((640, 480)).save(walls / "wall-Image-Icarus.png", optimize=True)
+
 tiles = theme / "home-slide"
 def tile_font(size, bold=False):
     avenir = Path("/System/Library/Fonts/Avenir.ttc")
@@ -226,7 +242,7 @@ def tile_font(size, bold=False):
 
 tile_art = (
     ("balatro", "balatro.jpeg", "Balatro", "Poker roguelike"),
-    ("fishy", "sharkypro.jpg", "Sharky Pro", "Device interface"),
+    ("fishy", None, "Icarus", "Device interface"),
     ("opencloud", None, "OpenCloud", "Watch and browse"),
     ("music", None, "SourApple Music", "Offline songs and playlists"),
     ("photos", None, "Photos", "Handheld screenshots"),
@@ -241,7 +257,9 @@ for name, photo, title, subtitle in tile_art:
         left, top, right, bottom = alpha.point(lambda value: 255 if value == 255 else 0).getbbox()
         width = right - left
         art_height = footer_y - top
-        if photo:
+        if name == "fishy":
+            frame = icarus_frame((width, art_height))
+        elif photo:
             with Image.open(project / "assets" / photo) as source:
                 frame = ImageOps.fit(ImageOps.exif_transpose(source).convert("RGB"), (width, art_height),
                                      Image.Resampling.LANCZOS)
@@ -304,6 +322,28 @@ for name, photo, title, subtitle in tile_art:
 
 explorer = theme / "explorer"
 explorer.mkdir(exist_ok=True)
+columns, rows = 48, 22
+glyphs = " .:-=+*#%@"
+grid = icarus_frame((columns * 9, rows * 16)).convert("L").resize((columns, rows), Image.Resampling.BOX)
+frames = []
+for index in range(12):
+    phase = math.sin(index * math.tau / 12)
+    lines = []
+    for y in range(rows):
+        line = []
+        for x in range(columns):
+            # Deform the high, outer feathers so the body stays centered.
+            side = (x - columns / 2) / (columns / 2)
+            wing = max(0, 1 - y / (rows * .73)) * abs(side)
+            source_x = round(x + phase * wing * side * 9)
+            source_y = round(y - phase * wing * 4)
+            value = grid.getpixel((source_x, source_y)) if 0 <= source_x < columns and 0 <= source_y < rows else 0
+            shade = min(len(glyphs) - 1, int((value / 170) ** .62 * (len(glyphs) - 1))) if value >= 5 else 0
+            line.append(glyphs[shade])
+        lines.append("".join(line).rstrip())
+    frames.append(lines)
+(explorer / "icarus-ascii.json").write_text(json.dumps(frames, separators=(",", ":")) + "\n")
+
 music_mark = Image.new("RGBA", (29, 29))
 logo = ImageOps.contain(apple, (25, 25), Image.Resampling.NEAREST)
 music_mark.alpha_composite(logo, ((29 - logo.width) // 2, (29 - logo.height) // 2))

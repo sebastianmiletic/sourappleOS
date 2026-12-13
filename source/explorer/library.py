@@ -160,7 +160,8 @@ def consoles():
 
 
 def applications():
-    found = {"Mustard Terminal": "terminal", "Archive Manager": "archive", "Task Toolkit": "task"}
+    found = {"Mustard Terminal": "terminal", "Archive Manager": "archive", "Task Toolkit": "task",
+             "Icarus": "mugar-sharky"}
     for base in APPS:
         if not base.is_dir():
             continue

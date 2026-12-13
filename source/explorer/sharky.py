@@ -1,6 +1,9 @@
-"""Controller navigation for Sharky Pro's decorative Bruce-style menus."""
+"""Controller navigation for Icarus's decorative Bruce-style menus."""
 
+import json
 import math
+from pathlib import Path
+import time
 
 import display as gfx
 
@@ -9,6 +12,8 @@ PINK = (255, 100, 194)
 INK = (8, 9, 17)
 TEXT = (255, 225, 244)
 SELECTED = (64, 23, 55)
+FRAME_TIME = .078
+ASCII_ART = Path(__file__).with_name("icarus-ascii.json")
 
 # Order follows Bruce's MainMenu::begin(); selection is purely decorative.
 ENTRIES = (
@@ -53,6 +58,11 @@ class Sharky:
         self.index = 0
         self.row = None
         self.config_page = None
+        try:
+            self.intro = json.loads(ASCII_ART.read_text())
+        except (OSError, ValueError):
+            self.intro = []
+        self.intro_started = time.monotonic()
         if hasattr(gfx, "open_font"):
             pixel_face = b"/opt/muos/share/font/internal/Micro Knight Plus.ttf"
             for name, size in (("sharky", 27), ("sharky-title", 62), ("sharky-row", 34)):
@@ -60,14 +70,22 @@ class Sharky:
                     font = gfx.open_font(pixel_face, size)
                     if font:
                         screen.epic_fonts[name] = font
+            if self.intro and "icarus-ascii" not in screen.epic_fonts:
+                mono = gfx.open_font(b"/opt/muos/share/font/JetBrainsMono/JetBrainsMono-Medium.ttf", 15)
+                if mono:
+                    screen.epic_fonts["icarus-ascii"] = mono
+                else:
+                    self.intro = []
 
     def _rows(self):
         return CONFIG_PAGES[self.config_page] if self.config_page else SUBMENUS[ENTRIES[self.index][1]]
 
     def animating(self):
-        return False
+        # Draw once after the last frame to reveal the carousel on time.
+        return bool(self.intro)
 
     def handle(self, key):
+        self.intro = []
         if key == "home" or (key == "back" and self.row is None):
             return False
         if self.row is not None:
@@ -100,10 +118,18 @@ class Sharky:
         screen.box(0, 0, 640, 480, INK)
 
         screen.box(10, 10, 620, 460, PINK, frame=True)
-        title = "BRUCE" if self.row is None else self.config_page or name
+        title = "ICARUS" if self.row is None else f"ICARUS / {self.config_page or name}"
         screen.text(title, 28, 22, 27, PINK, face="sharky")
         self._line(11, 65, 628, 65, PINK, 1)
         self._line(11, 419, 628, 419, PINK, 1)
+        if self.intro:
+            frame = int((time.monotonic() - self.intro_started) / FRAME_TIME)
+            if frame < len(self.intro):
+                for row, line in enumerate(self.intro[frame]):
+                    if line:
+                        screen.text(line, 104, 76 + 15 * row, 15, TEXT, face="icarus-ascii")
+                return
+            self.intro = []
         if self.row is not None:
             rows = self._rows() + ("Back",)
             for index, label in enumerate(rows):

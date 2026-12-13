@@ -247,7 +247,8 @@ while :; do
 			if [ "$(GET_VAR "config" "theme/active")" = sourapple ] && [ -x "$mugar_browser" ]; then
 				case "$ACTION" in
 				sourapple-apps) "$mugar_browser" apps ;;
-				mugar-customize|mugar-sharky) RUN_SOUR_PANEL "App" "$mugar_browser" "${ACTION#mugar-}" ;;
+				mugar-customize) RUN_SOUR_PANEL "App" "$mugar_browser" customize ;;
+				mugar-sharky) RUN_SOUR_PANEL "Icarus" "$mugar_browser" sharky ;;
 				*) "$mugar_browser" "${ACTION#mugar-}" ;;
 			esac || LOG_WARN "$0" 0 "MUGAR" "Explorer returned an error"
 			fi

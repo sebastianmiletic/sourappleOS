@@ -93,12 +93,12 @@ static void init_navigation_group(void) {
 
     char *item_labels[ui_count_dynamic] = {lang.muxlaunch.explore, lang.muxlaunch.collection, lang.muxlaunch.history,
                            lang.muxlaunch.apps,    "Customize",       lang.muxlaunch.config,
-                           lang.muxlaunch.reboot,  lang.muxlaunch.shutdown, "Balatro", "Mustard Terminal", "Search", "Sharky Pro", "Chlamydia", "OpenCloud", "SourApple Music", "Photos"};
+                           lang.muxlaunch.reboot,  lang.muxlaunch.shutdown, "Balatro", "Mustard Terminal", "Search", "Icarus", "Chlamydia", "OpenCloud", "SourApple Music", "Photos"};
 
     char *item_labels_short[ui_count_dynamic] = {lang.muxlaunch.abbr.explore, lang.muxlaunch.abbr.collection,
                                  lang.muxlaunch.abbr.history, lang.muxlaunch.abbr.app,
                                  "Customize",    lang.muxlaunch.abbr.config,
-                                 lang.muxlaunch.abbr.reboot,  lang.muxlaunch.abbr.shutdown, "Balatro", "Terminal", "Search", "Sharky Pro", "Chlamydia", "OpenCloud", "SourApple Music", "Photos"};
+                                 lang.muxlaunch.abbr.reboot,  lang.muxlaunch.abbr.shutdown, "Balatro", "Terminal", "Search", "Icarus", "Chlamydia", "OpenCloud", "SourApple Music", "Photos"};
 
     char *glyph_names[ui_count_dynamic] = {"explore", "collection", "history", "apps", "info", "config", "reboot", "shutdown", "balatro", "terminal", "search", "fishy", "chlamydia", "opencloud", "music", "photos"};
 

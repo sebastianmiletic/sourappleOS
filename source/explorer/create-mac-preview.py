@@ -32,7 +32,7 @@ home = [
         ("history", "History"), ("explore", "Explore"), ("collection", "Favourites"),
         ("apps", "Applications"), ("balatro", "Balatro"),
         ("terminal", "Mustard Terminal"),
-        ("fishy", "Sharky Pro"),
+        ("fishy", "Icarus"),
         ("chlamydia", "Chlamydia"), ("opencloud", "OpenCloud"),
     ]
 ]

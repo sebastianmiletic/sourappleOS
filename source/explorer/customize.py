@@ -12,7 +12,7 @@ from home_pins import CORE, DEFAULT, VERSION, layout, order_values, records, til
 
 HOME = Path(__file__).resolve().parent.parent / "home-slide"
 TILES = ("Explore", "Favourites", "History", "Applications", "Search", "Balatro",
-         "Mustard Terminal", "Sharky Pro", "Chlamydia", "OpenCloud")
+         "Mustard Terminal", "Icarus", "Chlamydia", "OpenCloud")
 ART = ("explore", "collection", "history", "apps", "search", "balatro", "terminal",
        "fishy", "chlamydia", "opencloud")
 VISIBLE = [index for index in range(len(TILES)) if index != 4]

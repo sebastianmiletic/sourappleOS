@@ -63,7 +63,7 @@ The supplied Apple artwork is in `assets/sourapple.jpg`. Home shows the pixel lo
 
 OpenCloud for muOS 0.1.5 is bundled as a package and launches from its Home tile. Saved account activity uses OpenCloud’s own device sign-in. The restore script uses the device's FFmpeg for streaming. GitHub is the official CLI in a terminal launcher and needs its own sign-in. YouTube searches public videos and hands supported streams to the built-in player.
 
-Sharky Pro is a decorative Bruce-style menu demo. Use the D-pad to browse, A to open a submenu and B to go back. The menu pages are visual previews. Attribution and the AGPL-3.0 license are included alongside the source.
+Icarus is a decorative Bruce-style menu demo. Use the D-pad to browse, A to open a submenu and B to go back. The menu pages are visual previews. Attribution and the AGPL-3.0 license are included alongside the source.
 
 The Balatro overlay includes the Quick controls and Game tabs, opened with two Home presses. The Mods screen stages changes and shows Restart Balatro when the selection changes. Steamodded and the ARM64 Lovely loader were tested in the actual PortMaster game. Compatibility fixes for the small-screen HUD apply when Balatro starts. The retired Multiplayer add-on is disabled because its Balatro Mod Manager package aborts at startup. The current online mod requires Steam sign-in. [Official Multiplayer installation guide](https://balatromp.com/download)
 
