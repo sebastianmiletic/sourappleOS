@@ -2,6 +2,7 @@
 #include <linux/input.h>
 #include <sys/ioctl.h>
 #include <sys/wait.h>
+#include <SDL2/SDL_mixer.h>
 #include "muxshare.h"
 #include <common/ui/orientation.h>
 #include <lvgl/src/extra/libs/tiny_ttf/lv_tiny_ttf.h>
@@ -194,6 +195,7 @@ static lv_obj_t *quick_gauges[8];
 static lv_obj_t *quick_page, *quick_clock, *quick_battery, *quick_track;
 static lv_obj_t *quick_play, *quick_pause, *quick_progress, *quick_elapsed, *quick_duration, *quick_hint;
 static lv_obj_t *quick_picker, *quick_choice_card[6], *quick_choice_label[6], *quick_choice_detail[6];
+static lv_obj_t *quick_choice_bar[6];
 static int quick_choice, quick_choice_count;
 static const char *quick_picker_kind;
 static pid_t quick_picker_task;
@@ -202,6 +204,7 @@ static void quick_picker_render(void);
 static void quick_picker_open(const char *kind);
 static void quick_picker_close(void);
 static void quick_picker_select(void);
+static void quick_picker_run(const char *action, const char *key);
 static char quick_text[13][96];
 static uint32_t quick_color[13];
 static int quick_selection, quick_music_focus;
@@ -405,8 +408,9 @@ static void quick_select(int delta) {
         return;
     }
     quick_selection = (quick_selection + delta + 6) % 6;
-    lv_label_set_text(quick_hint, quick_selection == 3 ? "Left / Right Choose    A Select    B Back"
-                                                      : "D-pad Adjust    A Select    B Back");
+    lv_label_set_text(quick_hint, quick_selection == 0 ? "Left / Right Adjust    A Mixer    B Back"
+                                : quick_selection == 3 ? "Left / Right Choose    A Select    B Back"
+                                                       : "D-pad Adjust    A Select    B Back");
     for (int i = 0; i < 6; ++i) {
         const int active = i == quick_selection;
         lv_obj_set_style_bg_opa(quick_action_cards[i], active ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
@@ -420,11 +424,21 @@ static void quick_select(int delta) {
 
 static void quick_apply(int delta) {
     if (quick_picker) {
-        if (delta == 0) quick_picker_select();
+        if (strcmp(quick_picker_kind, "volume") == 0) {
+            if (delta && quick_choice_count) {
+                quick_picker_run(delta < 0 ? "left" : "right", quick_choice_key[quick_choice]);
+            }
+        } else if (delta == 0) quick_picker_select();
         return;
     }
     const char *action = NULL;
-    if (quick_selection == 0) action = delta < 0 ? "volume-down" : delta > 0 ? "volume-up" : "mute";
+    if (quick_selection == 0) {
+        if (!delta) {
+            quick_picker_open("volume");
+            return;
+        }
+        action = delta < 0 ? "volume-down" : "volume-up";
+    }
     else if (quick_selection == 1 && delta) action = delta < 0 ? "brightness-down" : "brightness-up";
     else if (quick_selection == 2 && delta == 0) action = "power";
     else if (quick_selection == 3) {
@@ -534,16 +548,30 @@ static void quick_picker_render(void) {
         }
         fclose(rows);
     }
+    const int mixer = strcmp(quick_picker_kind, "volume") == 0;
     if (quick_choice >= quick_choice_count) quick_choice = quick_choice_count ? quick_choice_count - 1 : 0;
     int first = quick_choice > 4 ? quick_choice - 4 : 0;
     for (int i = 0; i < 6; ++i) {
         const int row = i + first;
         const int valid = row < quick_choice_count;
         const char *name = valid ? quick_choice_name[row] :
-            i == 0 ? (quick_picker_task > 0 ? "Checking…" : "No paired devices") : "";
+            i == 0 ? (mixer ? "Loading levels…" : quick_picker_task > 0 ? "Checking…" : "No paired devices") : "";
         const char *detail = valid ? quick_choice_status[row] : "";
         if (strcmp(lv_label_get_text(quick_choice_label[i]), name)) lv_label_set_text(quick_choice_label[i], name);
         if (strcmp(lv_label_get_text(quick_choice_detail[i]), detail)) lv_label_set_text(quick_choice_detail[i], detail);
+        if (mixer) {
+            int volume;
+            if (valid && sscanf(detail, "%d%%", &volume) == 1) {
+                lv_obj_clear_flag(quick_choice_bar[i], LV_OBJ_FLAG_HIDDEN);
+                lv_bar_set_value(quick_choice_bar[i], volume, LV_ANIM_OFF);
+                if (strcmp(quick_choice_key[row], "effects") == 0) {
+                    config.settings.general.soundvol = volume;
+                    set_nav_volume(volume * MIX_MAX_VOLUME / 100);
+                }
+            } else {
+                lv_obj_add_flag(quick_choice_bar[i], LV_OBJ_FLAG_HIDDEN);
+            }
+        }
         lv_obj_set_style_bg_opa(quick_choice_card[i], valid && row == quick_choice ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_opa(quick_choice_card[i], valid && row == quick_choice ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
     }
@@ -557,17 +585,23 @@ static void quick_picker_open(const char *kind) {
     lv_obj_set_style_bg_color(quick_picker, lv_color_hex(0x191e2b), 0);
     lv_obj_set_style_bg_opa(quick_picker, LV_OPA_COVER, 0);
     quick_icon(quick_picker, 14, 10, kind, 180);
-    quick_label(quick_picker, 45, 12, strcmp(kind, "wifi") == 0 ? "Wi-Fi networks" : "Bluetooth devices");
+    const int mixer = strcmp(kind, "volume") == 0;
+    quick_label(quick_picker, 45, 12, mixer ? "Volume mixer" :
+                strcmp(kind, "wifi") == 0 ? "Wi-Fi networks" : "Bluetooth devices");
     for (int i = 0; i < 6; ++i) {
         lv_obj_t *card = quick_choice_card[i] = quick_box(quick_picker, 10, 47 + i * 49, 320, 46);
         quick_focus_style(card);
         quick_choice_label[i] = quick_label(card, 10, 2, "");
         lv_obj_set_width(quick_choice_label[i], 298);
         lv_label_set_long_mode(quick_choice_label[i], LV_LABEL_LONG_DOT);
-        quick_choice_detail[i] = quick_label(card, 10, 23, "");
+        quick_choice_detail[i] = quick_label(card, mixer ? 207 : 10, 23, "");
         lv_obj_set_style_text_color(quick_choice_detail[i], lv_color_hex(0x8e9ab5), 0);
+        if (mixer) {
+            quick_choice_bar[i] = quick_bar(card, 10, 31, 182);
+            lv_obj_add_flag(quick_choice_bar[i], LV_OBJ_FLAG_HIDDEN);
+        }
     }
-    lv_label_set_text(quick_hint, "D-pad Navigate    A Select    B Back");
+    lv_label_set_text(quick_hint, mixer ? "Left / Right Adjust    B Back" : "D-pad Navigate    A Select    B Back");
     quick_picker_run("list", NULL);
     quick_picker_render();
 }
@@ -1646,6 +1680,7 @@ int muxlaunch_main(void) {
     }
     init_module(__func__);
     init_theme(1, 1);
+    set_nav_volume(config.settings.general.soundvol * MIX_MAX_VOLUME / 100);
 
     init_ui_common_screen(&theme, &device, &lang, lang.muxlaunch.title);
     init_muxlaunch(ui_pnl_content);

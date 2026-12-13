@@ -431,7 +431,7 @@ class Browser:
                 self.status = False
             elif key in ("up", "down"):
                 self.status_selection = (self.status_selection + (-1 if key == "up" else 1)) % len(panel.CONTROLS)
-            elif key == "select" and self.status_selection >= 4:
+            elif key == "select" and (self.status_selection == 0 or self.status_selection >= 4):
                 self.status_picker = panel.ConnectivityPicker()
                 self.status_picker.open(self.status_selection)
             elif key in ("left", "right", "select"):

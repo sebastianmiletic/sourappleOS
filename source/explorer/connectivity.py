@@ -12,6 +12,7 @@ import time
 import airpods
 
 RUNTIME = Path("/run/sourapple-quick")
+EFFECTS_VOLUME = Path("/opt/muos/config/settings/general/soundvol")
 PROFILES = Path("/run/muos/storage/network")
 NETWORK = "/opt/muos/script/init/async/S02network.sh"
 DEVICE_LINE = re.compile(r"^Device ([0-9A-F:]{17}) (.+)$", re.M)
@@ -197,6 +198,49 @@ def monitor_audio():
             time.sleep(4)
 
 
+def volume_picker(action, key=None, group=None):
+    import music_store
+    from game_audio import game_streams
+
+    try:
+        effects = min(100, max(0, int(EFFECTS_VOLUME.read_text())))
+    except (OSError, ValueError):
+        effects = 100
+    streams = game_streams(pipewire_nodes(), group) if group else {}
+    game = None
+    if streams:
+        result = command("wpctl", "get-volume", str(next(iter(streams)))).split()
+        if len(result) > 1:
+            try:
+                game = min(100, round(float(result[1]) * 100))
+            except ValueError:
+                pass
+    values = {"music": music_store.music_volume(), "game": game, "effects": effects}
+    if action in ("left", "right") and values.get(key) is not None:
+        value = min(100, max(0, values[key] + (-5 if action == "left" else 5)))
+        if key == "game":
+            for node in streams:
+                command("wpctl", "set-volume", str(node), f"{value}%")
+        else:
+            path = music_store.MUSIC_VOLUME if key == "music" else EFFECTS_VOLUME
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+            temporary.write_text(f"{value}\n")
+            temporary.replace(path)
+            if key == "music":
+                player = music_store.current()
+                if player:
+                    try:
+                        music_store.mpv_command(player, "set_property", "volume", value)
+                    except OSError:
+                        pass  # Playback may have ended before the mixer change.
+        values[key] = value
+    store_rows("volume", [
+        (channel, label, f"{values[channel]}%" if values[channel] is not None else "No game audio")
+        for channel, label in (("music", "SourApple Music"), ("game", "Game audio"), ("effects", "Menu effects"))
+    ])
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["watch"]:
         monitor_audio()
@@ -205,3 +249,7 @@ if __name__ == "__main__":
             store_rows(sys.argv[2])
         elif sys.argv[1] == "select" and len(sys.argv) == 4:
             select_row(sys.argv[2], sys.argv[3])
+    elif len(sys.argv) > 2 and sys.argv[2] == "volume":
+        group = sys.argv[4] if len(sys.argv) > 4 else ""
+        volume_picker(sys.argv[1], sys.argv[3] if len(sys.argv) > 3 else None,
+                      int(group) if group.isdecimal() else None)

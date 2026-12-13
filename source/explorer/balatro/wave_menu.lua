@@ -60,7 +60,7 @@ local function quickAction(direction, row)
         return
     end
     local commands = {
-        {left='volume-down', right='volume-up', a='mute'},
+        {left='volume-down', right='volume-up'},
         {left='brightness-down', right='brightness-up'},
         {a='power'},
         {a=transport[musicFocus]},
@@ -113,7 +113,12 @@ local function pickerRun(action, key)
     local code='os.execute((...))'
     pickerWorker=love.thread.newThread(love.filesystem.newFileData(code,'sourapple-picker.lua'))
     local command='env -u LD_PRELOAD -u LD_LIBRARY_PATH python3 /mnt/mmc/MUOS/theme/sourapple/explorer/connectivity.py '
-    pickerWorker:start(command..action..' '..picker..(key and (' '..quoted(key)) or ''))
+    local arguments = key and (' '..quoted(key)) or ''
+    if picker == 'volume' then
+        local group = readPath('/proc/self/stat'):match('^%d+ %b() %S %d+ (%d+)') or '0'
+        arguments = ' '..quoted(key or '')..' '..group
+    end
+    pickerWorker:start(command..action..' '..picker..arguments)
 end
 local function run(command, name)
     if task and task:isRunning() then return end
@@ -153,6 +158,10 @@ local function go(button)
             pickerIndex = math.min(pickerIndex, #rows)
             if button == 'dpup' then pickerIndex = (pickerIndex - 2) % #rows + 1
             elseif button == 'dpdown' then pickerIndex = pickerIndex % #rows + 1
+            elseif picker == 'volume' then
+                if button == 'dpleft' or button == 'dpright' then
+                    pickerRun(button == 'dpleft' and 'left' or 'right', rows[pickerIndex][1])
+                end
             elseif button == 'a' then pickerRun('select', rows[pickerIndex][1]) end
         end
         return
@@ -168,7 +177,10 @@ local function go(button)
     elseif button == 'b' then goBack()
     elseif button == 'a' then
         if tab == 'quick' then
-            if index > 4 then
+            if index == 1 then
+                picker, pickerIndex = 'volume', 1
+                pickerRun('list')
+            elseif index > 4 then
                 picker, pickerIndex = index == 5 and 'wifi' or 'bluetooth', 1
                 pickerRun('list')
             else quickAction('a', index) end
@@ -417,11 +429,12 @@ function love.draw()
     if picker then
         fill(16,65,340,358,{.10,.12,.17,1},12)
         icon(picker,30,75)
-        text(picker == 'wifi' and 'Wi-Fi networks' or 'Bluetooth devices',63,76,17)
+        text(picker == 'volume' and 'Volume mixer' or picker == 'wifi' and 'Wi-Fi networks' or 'Bluetooth devices',63,76,17)
         local rows = pickerRows()
         if #rows == 0 then
             local busy = pickerWorker and pickerWorker:isRunning()
-            text(busy and 'Checking…' or picker == 'wifi' and 'No saved Wi-Fi networks' or 'No paired devices',
+            text(picker == 'volume' and 'Loading levels…' or busy and 'Checking…' or
+                 picker == 'wifi' and 'No saved Wi-Fi networks' or 'No paired devices',
                  38,122,16)
         end
         local first = math.max(1,math.min(pickerIndex-4,#rows-5))
@@ -430,13 +443,20 @@ function love.draw()
             if row==pickerIndex then fill(26,y,320,46,{.18,.21,.29,1},7) end
             g.setScissor(36*w/640,y*h/480,296*w/640,48*h/480)
             text(rows[row][2],36,y+2,16)
-            text(rows[row][3],36,y+23,14,{.56,.61,.72,1})
+            local level = picker == 'volume' and rows[row][3]:match('^(%d+)%%$')
+            if level then
+                bar(36,y+29,tonumber(level),228)
+                text(rows[row][3],280,y+12,14,{.56,.61,.72,1})
+            else
+                text(rows[row][3],36,y+23,14,{.56,.61,.72,1})
+            end
             g.setScissor()
         end
     end
     local hint = tab == 'quick' and index == 4 and 'Left / Right Choose    A Select    B Back'
         or 'L/R Tabs    A Select    B Back'
-    if picker then hint='D-pad Navigate    A Select    B Back' end
+    if tab == 'quick' and index == 1 then hint='Left / Right Adjust    A Mixer    B Back' end
+    if picker then hint=picker=='volume' and 'Left / Right Adjust    B Back' or 'D-pad Navigate    A Select    B Back' end
     if quitFocus then hint='D-pad Choose    A Select    B Cancel' end
     text(hint,20,447,14,{.70,.74,.83})
     g.pop()

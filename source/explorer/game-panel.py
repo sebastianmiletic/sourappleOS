@@ -62,7 +62,7 @@ BUTTONS = {304: "select", 305: "back", 310: "prev_tab", 311: "next_tab", 316: "h
 GRAB_INPUT = 0x40044590  # EVIOCGRAB on aarch64 Linux
 HAT = {16: ("left", "right"), 17: ("up", "down")}
 CONTROLS = (
-    ("volume", {"left": "volume-down", "right": "volume-up", "select": "mute"}),
+    ("volume", {"left": "volume-down", "right": "volume-up"}),
     ("brightness", {"left": "brightness-down", "right": "brightness-up"}),
     ("power", {"select": "power"}),
     ("music", {}),
@@ -106,16 +106,19 @@ def quick_input(selection, focus, key):
 
 
 class ConnectivityPicker:
-    def __init__(self):
+    def __init__(self, audio_group=None):
         self.kind = None
         self.selected = 0
         self.job = None
+        self.audio_group = audio_group
 
     def rows(self):
         return [row for row in read_rows(self.kind) if row[0] != "settings"]
 
     def run(self, action, *arguments):
         if self.job is None or self.job.poll() is not None:
+            if self.kind == "volume":
+                arguments = (arguments[0] if arguments else "", str(self.audio_group or ""))
             self.job = subprocess.Popen([sys.executable, str(ROOT / "connectivity.py"),
                                          action, self.kind, *arguments])
 
@@ -132,6 +135,9 @@ class ConnectivityPicker:
             self.selected = min(self.selected, len(rows) - 1)
             if key in ("up", "down"):
                 self.selected = (self.selected + (1 if key == "down" else -1)) % len(rows)
+            elif self.kind == "volume":
+                if key in ("left", "right"):
+                    self.run(key, rows[self.selected][0])
             elif key == "select":
                 self.run("select", rows[self.selected][0])
 
@@ -140,11 +146,13 @@ class ConnectivityPicker:
             return
         rounded(screen, 16, 65, 340, 358, 12, (25, 30, 43))
         icon(screen, self.kind, 30, 75)
-        screen.text("Wi-Fi networks" if self.kind == "wifi" else "Bluetooth devices", 63, 77, 17)
+        screen.text({"wifi": "Wi-Fi networks", "bluetooth": "Bluetooth devices",
+                     "volume": "Volume mixer"}[self.kind], 63, 77, 17)
         rows = self.rows()
         if not rows:
             busy = self.job and self.job.poll() is None
-            empty = "No saved Wi-Fi networks" if self.kind == "wifi" else "No paired devices"
+            empty = {"wifi": "No saved Wi-Fi networks", "bluetooth": "No paired devices",
+                     "volume": "Volume levels unavailable"}[self.kind]
             screen.text("Checking…" if busy else empty, 38, 122, 16)
         start = max(0, min(self.selected - 4, len(rows) - 6))
         for index, (_, title, status) in enumerate(rows[start:start + 6], start):
@@ -152,9 +160,14 @@ class ConnectivityPicker:
             if index == self.selected:
                 rounded(screen, 26, y, 320, 46, 7, FOCUS)
             screen.text(title, 36, y + 2, 16, max_width=298)
-            screen.text(status, 36, y + 23, 14, SLATE)
+            if self.kind == "volume" and status.endswith("%"):
+                bar(screen, 36, y + 29, 228, int(status[:-1]))
+                screen.text(status, 328, y + 13, 14, SLATE, align="right")
+            else:
+                screen.text(status, 36, y + 23, 14, SLATE)
         screen.box(18, 443, 340, 32, INK)
-        screen.text("D-pad Navigate    A Select    B Back", 22, 449, 15)
+        hint = "Left / Right Adjust    B Back" if self.kind == "volume" else "D-pad Navigate    A Select    B Back"
+        screen.text(hint, 22, 449, 15)
 
 
 def draw_quick(screen, selection, cpu, music_focus):
@@ -285,7 +298,9 @@ def draw_panel(screen, tab, selection, cpu, label, options=(), game_selection=0,
         hint = "D-pad Choose     A Select     B Cancel"
     elif tab == 0:
         draw_quick(screen, selection, cpu, music_focus)
-        if selection == 3:
+        if selection == 0:
+            hint = "Left / Right Adjust    A Mixer    B Back"
+        elif selection == 3:
             hint = "Left / Right Choose    A Select    B Back"
     else:
         draw_game(screen, label, options, game_selection, metadata or {})
@@ -352,7 +367,7 @@ def framebuffer_mode():
     return None
 
 
-def panel(emulator, restore_play, session, route_fd=None, psp_keys=False):
+def panel(emulator, restore_play, session, route_fd=None, psp_keys=False, audio_group=None):
     from browse import HomeInput
 
     # Draw off-screen. A second fbcon window would switch the emulator's display mode.
@@ -411,7 +426,7 @@ def panel(emulator, restore_play, session, route_fd=None, psp_keys=False):
     tab = selection = game_selection = 0
     quit_focus = None
     music_focus = 1
-    picker = ConnectivityPicker()
+    picker = ConnectivityPicker(audio_group)
     from photos import ScreenshotChord, trigger_capture
     screenshot = ScreenshotChord()
     running = dirty = True
@@ -483,7 +498,7 @@ def panel(emulator, restore_play, session, route_fd=None, psp_keys=False):
                     game_selection = (game_selection + (-1 if key == "up" else 1)) % len(options)
                 elif key in ("up", "down") and tab == 0:
                     selection = (selection + (-1 if key == "up" else 1)) % len(CONTROLS)
-                elif key == "select" and tab == 0 and selection >= 4:
+                elif key == "select" and tab == 0 and (selection == 0 or selection >= 4):
                     picker.open(selection)
                 elif key in ("select", "left", "right") and tab == 0:
                     music_focus, action = quick_input(selection, music_focus, key)
@@ -647,7 +662,7 @@ def monitor(emulator, argv):
                         route_fd = home_route.fileno() if home_route else -1
                         result = subprocess.run(
                             [sys.executable, __file__, "--panel", emulator, str(int(was_playing)), session,
-                             str(route_fd), str(int(psp_keyboard is not None))],
+                             str(route_fd), str(int(psp_keyboard is not None)), str(child.pid if game else 0)],
                             env=environment, stderr=log, check=False,
                             pass_fds=(route_fd,) if route_fd >= 0 else ())
                 except OSError as error:
@@ -734,7 +749,8 @@ if __name__ == "__main__":
     if sys.argv[1] == "--panel":
         route_fd = int(sys.argv[5]) if len(sys.argv) > 5 else -1
         action = panel(sys.argv[2], sys.argv[3] == "1", sys.argv[4],
-                       route_fd if route_fd >= 0 else None, sys.argv[6:] == ["1"])
+                       route_fd if route_fd >= 0 else None, sys.argv[6:7] == ["1"],
+                       int(sys.argv[7]) if len(sys.argv) > 7 else None)
         sys.exit(next((code for code, command in PANEL_COMMANDS.items() if command == action), 0))
     else:
         sys.exit(monitor(sys.argv[1], sys.argv[2:]))

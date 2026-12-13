@@ -24,6 +24,7 @@ PLAYER_LOCK = Path("/run/waveos-music.lock")
 WATCHER_LOCK = Path("/run/waveos-music-watcher.lock")
 SETTINGS = ROOT / ".sourapple"
 DOWNLOADS = ROOT / "Downloads"
+MUSIC_VOLUME = SETTINGS / "volume"
 FORMATS = {".mp3", ".ogg", ".flac", ".wav", ".m4a", ".opus"}
 MAX_AUDIO = 80 * 1024 * 1024
 USER_AGENT = "SourApple Music/1.0"
@@ -34,6 +35,13 @@ def read_json(path, fallback):
         return json.loads(path.read_text())
     except (OSError, ValueError):
         return fallback
+
+
+def music_volume():
+    try:
+        return min(100, max(0, int(MUSIC_VOLUME.read_text())))
+    except (OSError, ValueError):
+        return 100
 
 
 def write_json(path, values):
@@ -413,6 +421,7 @@ def start_track(selected, paths, *, title=None, preview=False, position=0, pause
         proc = subprocess.Popen(
             ["/usr/bin/mpv", "--no-config", "--no-terminal", "--no-video", "--ao=alsa",
              *audio_options, "--audio-stream-silence=yes", f"--input-ipc-server={endpoint}",
+             f"--volume={music_volume()}",
              f"--start={position:.3f}", f"--pause={'yes' if paused else 'no'}", "--", str(selected)],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             start_new_session=True, env=environment)
