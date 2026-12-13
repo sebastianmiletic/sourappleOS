@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source/explorer"))
 import sharky
-from icarus_usb import cached_access_points, machine_info, parse_observation
+from icarus_usb import Observation, cached_inventory, machine_info, parse_observation
 from threading import Event
 
 
@@ -54,7 +54,19 @@ class IcarusTests(unittest.TestCase):
         send = Mock()
         read = Mock(return_value=b"#list -a\r\n[0][CH:6] Lab Wi-Fi -52 (selected)\r\n"
                                  b"[1][CH:0] Invalid -59\r\n> ")
-        rows = cached_access_points(send, read, Event())
+        rows = cached_inventory("wifi", send, read, Event())
         send.assert_called_once_with(b"list -a\n")
         self.assertEqual([(row.name, row.channel, row.rssi, row.address) for row in rows],
                          [("Lab Wi-Fi", 6, -52, "")])
+
+    def test_ble_cache_matches_the_firmware_format(self):
+        send = Mock()
+        read = Mock(return_value=b"#list -b\r\n[0][RSSI:-57] Icarus QA\r\n[1][RSSI:-82] 01:02:03:04:05:06\r\n> ")
+        rows = cached_inventory("ble", send, read, Event())
+        send.assert_called_once_with(b"list -b\n")
+        self.assertEqual([(row.name, row.rssi) for row in rows], [("Icarus QA", -57), ("Unnamed BLE device", -82)])
+
+    def test_channel_summary_uses_only_observed_access_points(self):
+        rows = (Observation("first", -60, 6), Observation("second", -81, 6),
+                Observation("third", -48, 1), Observation("BLE test", -49))
+        self.assertEqual(sharky.channel_summary(rows), ((1, 1, -48, -48), (6, 2, -60, -70.5)))

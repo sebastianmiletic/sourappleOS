@@ -40,8 +40,9 @@ Icarus opens directly to a D-pad dashboard inspired by [ESP32 Marauder Desktop](
 | --- | --- | --- |
 | USB firmware information | COMPLETE | CP2102 at 115200 baud. The installed v1.21.1 firmware returned the ESP32 LDDB target through `icarus_usb.py`. |
 | Wi-Fi access-point inventory | COMPLETE | On the RG35XX Pro, the ESP32 returned seven distinct beacon records and the Icarus UI exported all seven rows. `sharky.py` and `icarus_usb.py` show SSID, BSSID, channel, and RSSI with bounded live updates. |
-| BLE discovery | PARTIAL | The installed firmware returned a BLE observation over serial, with start and stop acknowledgements. Later UI runs found zero devices and did not produce a BLE CSV. The firmware uses active BLE discovery, which can request scan responses. |
-| Result export and non-blocking scans | PARTIAL | A separate worker reads serial data. It allows one Wi-Fi or BLE scan at a time and waits for the firmware stop acknowledgement. The result set is limited to 64 records. Wi-Fi CSV export was verified on the handheld. A physical unplug during an active scan remains to be tested. |
+| BLE discovery | COMPLETE | The ESP32 detected a temporary, named BlueZ test advertisement from the handheld's built-in Bluetooth adapter. The Icarus CSV included the test device among eight BLE observations. The firmware uses active BLE discovery, which can request scan responses. |
+| Wi-Fi channel summary | COMPLETE | The handheld displayed five observed APs on channel 1 and exported counts and RSSI statistics. The channel CSV counts matched the AP CSV. |
+| Result export and non-blocking scans | COMPLETE | The controller stopped a Wi-Fi scan early with A and displayed the stopped state. Device text, Wi-Fi AP, channel and BLE exports were verified on the handheld. The worker allows one radio scan at a time with a 64-record limit. A physical unplug during an active scan remains to be tested. |
 | USB reconnect | COMPLETE | Deauthorizing and reauthorizing the CP2102 through Linux USB sysfs changed the live UI to disconnected and back to connected with automatic identification. Icarus used about 58 MiB peak resident memory during the hardware run. |
 | Wi-Fi client or probe tracking and broad frame capture | Out of scope | The handheld implementation surfaces access-point observations and BLE device discovery. |
 | Beacon generation and authentication or association stress | Out of scope | The handheld command list covers identification, AP and BLE discovery, and stopping an active scan. |
@@ -50,6 +51,8 @@ Icarus opens directly to a D-pad dashboard inspired by [ESP32 Marauder Desktop](
 Icarus uses the already flashed firmware and sends only the fixed diagnostic requests. The handheld client is built and tested independently of firmware compilation. [ESP32 radio coexistence documentation](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-guides/coexist.html)
 
 The Wi-Fi view can show the firmware's in-memory access-point list as a fallback. When it does, it labels the rows as cached and leaves the address column empty. The Console shows recent connection and scan activity above the redacted firmware report.
+
+Press Y in Wi-Fi to switch between access points and channels. Channel rows contain the number of observed access points, strongest RSSI, and median RSSI. These values describe the AP inventory from the installed ESP32's 2.4 GHz radio. Channel occupancy and interference require separate measurements. X writes the visible report to `icarus-wifi.csv` or `icarus-channels.csv`. Bluetooth can also read the firmware's fixed BLE inventory list if the live stream yields zero rows.
 
 ## Upstream serial framing
 

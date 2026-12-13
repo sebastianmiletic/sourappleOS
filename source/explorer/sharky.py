@@ -3,6 +3,7 @@
 import csv
 import io
 from pathlib import Path
+from statistics import median
 
 from home_pins import atomic
 from icarus_usb import Diagnostics
@@ -25,6 +26,15 @@ RADIOS = {1: "wifi", 2: "ble"}
 REPORT_DIR = Path("/mnt/mmc/MUOS/diagnostics")
 
 
+def channel_summary(observations):
+    readings = {}
+    for row in observations:
+        if row.channel is not None:
+            readings.setdefault(row.channel, []).append(row.rssi)
+    return tuple((channel, len(signals), max(signals), median(signals))
+                 for channel, signals in sorted(readings.items()))
+
+
 class Sharky:
     def __init__(self, screen):
         self.screen = screen
@@ -33,6 +43,7 @@ class Sharky:
         self.selection = 0
         self.page = None
         self.scroll = 0
+        self.channels = False
         self.notice = ""
 
     def animating(self):
@@ -59,8 +70,15 @@ class Sharky:
                 self.page = self.selection
                 self.scroll = 0
         elif key in ("up", "down"):
-            count = len(state.result(mode).observations) if mode else len(state.lines + state.activity)
+            if mode == "wifi" and self.channels:
+                count = len(channel_summary(state.wifi.observations))
+            else:
+                count = len(state.result(mode).observations) if mode else len(state.lines + state.activity)
             self.scroll = max(0, min(max(0, count - 7), self.scroll + (1 if key == "down" else -1)))
+        elif key == "erase" and mode == "wifi":
+            self.channels = not self.channels
+            self.scroll = 0
+            self.notice = ""
         elif key == "select":
             if mode:
                 if not state.active_scan:
@@ -80,11 +98,16 @@ class Sharky:
             if mode and state.result(mode).observations:
                 report = io.StringIO()
                 entries = csv.writer(report)
-                entries.writerow(("Name", "Signal (dBm)", "Channel"))
-                for row in state.result(mode).observations:
-                    name = "'" + row.name if row.name.startswith(("=", "+", "-", "@")) else row.name
-                    entries.writerow((name, row.rssi, row.channel))
-                path = REPORT_DIR / f"icarus-{mode}.csv"
+                if mode == "wifi" and self.channels:
+                    entries.writerow(("Channel", "Observed access points", "Strongest (dBm)", "Median (dBm)"))
+                    entries.writerows(channel_summary(state.wifi.observations))
+                    path = REPORT_DIR / "icarus-channels.csv"
+                else:
+                    entries.writerow(("Name", "Signal (dBm)", "Channel"))
+                    for row in state.result(mode).observations:
+                        name = "'" + row.name if row.name.startswith(("=", "+", "-", "@")) else row.name
+                        entries.writerow((name, row.rssi, row.channel))
+                    path = REPORT_DIR / f"icarus-{mode}.csv"
                 atomic(path, report.getvalue())
             elif not mode and state.fields:
                 path = REPORT_DIR / "icarus-device.txt"
@@ -102,6 +125,8 @@ class Sharky:
         mode = RADIOS.get(self.page)
         d.box(0, 0, 640, 480, BG)
         title = "Icarus" if self.page is None else MENU[self.page][0]
+        if mode == "wifi" and self.channels:
+            title = "Wi-Fi channels"
         d.text(title, 22, 13, 24, TEXT)
         d.text(f"{self.diagnostics.baud} baud", 617, 19, 16, DIM, align="right")
         d.draw_line(22, 49, 618, 49, BORDER)
@@ -122,6 +147,18 @@ class Sharky:
                 d.text(name, 88, y + 5, 19, TEXT)
                 d.text(note, 88, y + 32, 14, DIM)
                 d.text("›", 590, y + 15, 21, tint)
+        elif mode == "wifi" and self.channels:
+            channels = channel_summary(state.wifi.observations)
+            d.text("Observed access points · 2.4 GHz", 33, 119, 15, DIM)
+            if not channels:
+                d.text("Press A to scan for access points.", 33, 151, 17, DIM)
+            for index, (channel, count, peak, average) in enumerate(channels[self.scroll:self.scroll + 7]):
+                y = 145 + index * 39
+                d.rounded(22, y, 596, 35, 7, SURFACE)
+                d.text(f"Ch {channel}", 34, y + 7, 17, TEXT)
+                d.text(f"{count} APs", 128, y + 8, 15, CYAN)
+                d.text(f"Peak {peak} dBm", 276, y + 8, 15, DIM)
+                d.text(f"Median {average:g} dBm", 603, y + 8, 15, DIM, align="right")
         elif mode:
             results = state.result(mode).observations
             if not results:
@@ -153,6 +190,8 @@ class Sharky:
         if mode:
             action = "Stop" if state.active_scan else "Scan"
             hint = f"D-pad Scroll    A {action}    B Back    X Export"
+            if mode == "wifi":
+                hint += "    Y " + ("APs" if self.channels else "Channels")
         elif self.page is None:
             hint = "D-pad Move    A Open    B Exit"
         else:

@@ -20,6 +20,7 @@ SCAN_COMMANDS = {"wifi": b"sniffbeacon\n", "ble": b"sniffbt\n"}
 MACHINE_PREFIX = b"@MARAUDER:"
 AP = re.compile(r"(-\d+)\s+Ch:\s*(\d+)\s+([\da-f:]+)\s+ESSID:\s*(.*)", re.I)
 CACHED_AP = re.compile(r"\[\d+\]\[CH:(\d+)\] (.*) (-\d+)(?: \(selected\))?")
+CACHED_BLE = re.compile(r"\[\d+\]\[RSSI:(-?\d+)\]\s*(.*)")
 BLE = re.compile(r"(-\d+)\s+Device:\s*(.*)")
 SCAN_SECONDS = 12
 
@@ -194,14 +195,18 @@ def parse_observation(mode, line):
             return None
         return Observation(name[:48] or "Hidden network", int(rssi), int(channel), address.lower())
     rssi, name = record.groups()
+    return bluetooth_observation(rssi, name)
+
+
+def bluetooth_observation(rssi, name):
     address = name.lower() if MAC.fullmatch(name) else ""
     return Observation("Unnamed BLE device" if address else (name[:48] or "Unnamed BLE device"), int(rssi), address=address)
 
 
-def cached_access_points(send, read, cancelled):
-    # v1.21.1 only prints new APs on the serial stream. Read its in-memory
-    # AP list when it already knows the beacons heard on a subsequent scan.
-    send(b"list -a\n")
+def cached_inventory(mode, send, read, cancelled):
+    # Read only the two inventory lists when the live stream yields no rows.
+    send(b"list -a\n" if mode == "wifi" else b"list -b\n")
+    matcher = CACHED_AP if mode == "wifi" else CACHED_BLE
     reply = bytearray()
     deadline = time.monotonic() + 1.2
     while not cancelled.is_set() and time.monotonic() < deadline and len(reply) < MAX_REPLY:
@@ -210,11 +215,15 @@ def cached_access_points(send, read, cancelled):
             break
     seen = []
     for line in reply.splitlines():
-        match = CACHED_AP.fullmatch(clean_line(line))
-        if match:
+        match = matcher.fullmatch(clean_line(line))
+        if not match:
+            continue
+        if mode == "wifi":
             channel, name, rssi = match.groups()
             if 1 <= int(channel) <= 14:
                 seen.append(Observation(name[:48] or "Hidden network", int(rssi), int(channel)))
+        else:
+            seen.append(bluetooth_observation(*match.groups()))
     return tuple(sorted(seen, key=lambda item: -item.rssi)[:64])
 
 
@@ -253,8 +262,8 @@ def scan(mode, baud, cancelled, publish):
                         break
                 else:
                     raise UsbError("ESP32 did not acknowledge scan stop")
-        if mode == "wifi" and not seen and not cancelled.is_set():
-            cached = cached_access_points(send, read, cancelled)
+        if not seen and not cancelled.is_set():
+            cached = cached_inventory(mode, send, read, cancelled)
             if cached:
                 publish(cached)
                 return True
