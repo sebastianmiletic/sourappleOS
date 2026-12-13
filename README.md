@@ -10,12 +10,14 @@ sourappleOS is the Mugar-based theme and launcher for the RG35XX Pro running Mus
 
 <img src="docs/screenshots/music.png" alt="SourApple Music on RG35XX Pro" width="320"> <img src="docs/screenshots/music-search.png" alt="Controller keyboard in SourApple Music" width="320">
 
+<img src="docs/screenshots/icarus-connected.png" alt="Icarus dashboard connected to a CP2102 USB bridge" width="320">
+
 ## Restore to a new card
 
 1. Verify the image with the published MustardOS checksum. From this folder, run `shasum -a 256 -c SHA256SUMS` to check the files against the saved build checksums.
 2. Flash the compressed RG35XX Pro image in `base/` to the new card using an imaging tool. Let MustardOS finish its first boot and storage setup.
 3. Enable SSH in MustardOS and connect the Mac and handheld to the same network. Run `./restore.sh root@HANDHELD_IP` and then `./update-handheld.sh root@HANDHELD_IP` on the Mac. Reboot the handheld when both finish.
-4. Open Codex from Mustard Terminal. A new card needs its own Codex sign-in. Wave Terminal provides a separate local shell and uses your SSH configuration for future VM access.
+4. Mustard Terminal opens a local shell. Once the ARM64 Codex CLI is installed, run `codex` from that shell. A new card needs its own Codex sign-in. Wave Terminal uses your SSH configuration for future VM access.
 
 `restore.sh` checks the device and OS build, verifies the overlay and backs up the files it replaces. It does not flash or repartition the card. The official base image and the overlay are separate files. The repository contains source and the branding assets. The local build directory holds the firmware image, archives and private verification receipt.
 
@@ -30,12 +32,12 @@ python3 /mnt/mmc/MUOS/theme/sourapple/explorer/balatro/install-menu.py
 - Home twice opens Quick controls. L1 and R1 switch tabs. Put music in `MUSIC/` on the SD card. Playback continues in apps and games. Highlight the music row in Quick controls and use A to play or pause and Left or Right to change tracks.
 - While browsing consoles or games, Y opens the Search keyboard immediately or closes Search. Start switches between typing and results.
 - Use the paintbrush to edit Home. A picks up or places a tile and Left or Right moves it. Up selects the left, middle or right header region; A toggles icons there and B closes the multi-select list. Each region can show up to four different items, including live Wi-Fi signal bars. Down reaches Wallpaper, Tile style, Font style and Font size. Choose one of the five Live wallpapers for animated PSP-inspired ribbons. The wallpaper pack includes original Balatro-inspired card palettes, retro grids, pixel-art scenes and regular gradients. Y opens tile visibility. Start saves. To add personal PNG, JPEG or WebP wallpapers, place them in `MUOS/wallpapers` and press X in the wallpaper picker.
-- In the Mustard Terminal Codex console, Select shows the keyboard and Start submits the line. `/tui` opens the full-screen Codex interface and `/exit` returns to the shell. The handheld kernel lacks the namespace support required by Codex’s standard Linux sandbox. The dedicated launcher uses full filesystem access.
+- In Mustard Terminal, Select toggles the keyboard and Start submits the line. Open Terminal settings from the app tab in Quick controls. In the dedicated Codex session, `/tui` opens the full-screen interface and `/exit` returns to the shell. The handheld kernel lacks the namespace support required by Codex’s standard Linux sandbox. The dedicated launcher uses full filesystem access.
 - Wave Terminal is listed under Applications and includes an OpenSSH client. `wave connect user@host` opens an SSH session. The future VM connection can also use a `wave-vm` alias in `/mnt/mmc/MUOS/development/wave-terminal/ssh.conf`.
 
 - On Applications, press X on an app to pin it to Home. In Favourites, press Start on a game. To remove an optional tile, select it in Customize and press X.
 - SourApple Music searches locally saved files, MP3Juices, Openverse and Apple’s music catalog. In Download, press Y to filter results by source. Press A to play a local song, download through MP3Juices or Openverse, or stream an Apple preview. Press X on a local song or catalog entry to add it to a playlist. Files copied to the SD card’s MUSIC folder play offline. Start plays or pauses. L1 and R1 switch tabs.
-- Press both volume buttons together to save a screenshot. Open Photos to browse captures on the SD card.
+- Press D-pad Up and X together to save a screenshot. Open Photos to browse captures on the SD card.
 
 ## Sources
 

@@ -14,7 +14,7 @@ The existing Icarus process ran as root and used about 54 MiB RSS at its menu. T
 | Interface | Interface 0 exposed one 64-byte bulk input endpoint and one 64-byte bulk output endpoint. |
 | Kernel serial support | `CONFIG_USB_SERIAL` and `CONFIG_USB_ACM` are disabled. The interface has no bound driver and the system exposed neither a `ttyUSB` nor a `ttyACM` device for it. |
 | Userspace access | The handheld's installed `libusb` 1.0.26 opened the bridge, claimed interface 0, and released it successfully. The library reports hotplug support. |
-| Board identity and power | The USB identifier names the bridge. The ESP32 model and Marauder build remain to be confirmed through firmware identification. The bridge advertises 100 mA in its USB descriptor. Sustained board power during operation has yet to be measured. |
+| Board identity and power | The USB identifier names the bridge. The bridge advertises 100 mA in its USB descriptor. Sustained board power during operation has yet to be measured. |
 
 USB host role is already working with the current cable and connection. The first implementation can use the app's current runtime permission to access only the selected bridge. A kernel rebuild or USB-role change is unnecessary for this transport. Silicon Labs documents direct userspace control and bulk transfers for this interface. [Silicon Labs CP210x interface specification](https://www.silabs.com/documents/public/application-notes/AN571.pdf) · [libusb device handling](https://libusb.sourceforge.io/api-1.0/group__libusb__dev.html)
 
@@ -26,7 +26,7 @@ USB host role is already working with the current cable and connection. The firs
 4. **Icarus screens.** Keep the existing launcher and SDL2 renderer. Add Connection, Device, and Log screens using live state from the transport. D-pad moves focus, A confirms, B backs out, Start returns to the dashboard, and Select opens connection and export options. Refresh on state and log changes, with a fixed-size log and no persistent helper process. Keep the visual menu reachable without a connected board.
 5. **Acceptance tests.** Prove the real UART request and response on this handheld. Verify cable removal during idle and during a request, reconnect without command replay, timeout recovery, and operation with another USB device present. Test each physical button, validate passive inventory against an access point you control, and measure peak RSS and unused-connection CPU use. Confirm USB power stability separately during the hardware run.
 
-Phase 1 verified USB enumeration and userspace access. The ESP32 was left running its existing firmware. UART communication, firmware version, passive inventory, and reconnect behavior remain for the implementation phases.
+Phase 1 verified USB enumeration and userspace access. The ESP32 kept its existing firmware throughout testing.
 
 ## Live identification
 
@@ -41,7 +41,7 @@ Icarus opens directly to a D-pad dashboard inspired by [ESP32 Marauder Desktop](
 | USB firmware information | COMPLETE | CP2102 at 115200 baud. The installed v1.21.1 firmware returned the ESP32 LDDB target through `icarus_usb.py`. |
 | Wi-Fi access-point inventory | IMPLEMENTED | The ESP32's 2.4 GHz receiver returned beacon records with SSID, BSSID, channel, and RSSI. The dashboard handles bounded live updates in `sharky.py` and `icarus_usb.py`. Channel labels reflect observed APs. Full spectrum measurements remain outside this feature. |
 | BLE discovery | IMPLEMENTED | The original ESP32 returned advertisement observations with RSSI. The installed build uses active BLE discovery, which can request scan responses. The view shows an address only when the firmware returns one. It does not infer a device type from a name. |
-| Result export and non-blocking scans | IMPLEMENTED | A separate worker reads serial data. It allows one Wi-Fi or BLE scan at a time and waits for the firmware stop acknowledgement. The result set is limited to 64 records. CSV exports names, RSSI, and channels. A physical unplug during a scan remains to be tested. |
+| Result export and non-blocking scans | IMPLEMENTED | A separate worker reads serial data. It allows one Wi-Fi or BLE scan at a time and waits for the firmware stop acknowledgement. The result set is limited to 64 records. CSV exports names, RSSI, and channels. A four-second UI capture produced no rows. Live CSV export and unplugging mid-scan need another hardware run. |
 | Wi-Fi client or probe tracking and broad frame capture | Out of scope | The handheld implementation surfaces access-point observations and BLE device discovery. |
 | Beacon generation and authentication or association stress | Out of scope | The handheld command list covers identification, AP and BLE discovery, and stopping an active scan. |
 | Additional bands and external radios | UNSUPPORTED | The fitted ESP-WROOM-32 has a shared 2.4 GHz radio and the specified board has no external radio or GPS module. |
