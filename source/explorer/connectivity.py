@@ -113,8 +113,22 @@ def pipewire_nodes():
 
 def route_headphones(address):
     token = address.replace(":", "_").lower()
+    # AirPods 4 ANC can show an active SBC stream while producing no sound.
+    prefer_xq = listening_device(address) == "201b"
     for attempt in range(5):
         nodes = pipewire_nodes()
+        card = next((node for node in nodes if token in node.get("info", {}).get("props", {})
+                     .get("device.name", "").lower()), None)
+        profiles = card["info"]["params"] if card else {}
+        supported = {profile["name"]: profile["index"] for profile in profiles.get("EnumProfile", [])
+                     if profile.get("available") != "no"}
+        active = {profile["name"] for profile in profiles.get("Profile", [])}
+        if prefer_xq and "a2dp-sink-sbc_xq" in supported:
+            prefer_xq = False
+            if "a2dp-sink-sbc_xq" not in active:
+                command("wpctl", "set-profile", str(card["id"]), str(supported["a2dp-sink-sbc_xq"]))
+                time.sleep(.45)
+                continue
         for node in nodes:
             props = node.get("info", {}).get("props", {})
             name = props.get("node.name", "")
@@ -122,14 +136,8 @@ def route_headphones(address):
                 command("wpctl", "set-default", str(node["id"]))
                 time.sleep(.12)
                 return f"bluez_output.{token}" in command("wpctl", "inspect", "@DEFAULT_AUDIO_SINK@").lower()
-        if attempt == 0:
-            for node in nodes:
-                info = node.get("info", {})
-                if token in info.get("props", {}).get("device.name", "").lower():
-                    profiles = info.get("params", {}).get("EnumProfile", [])
-                    profile = next((p for p in profiles if p.get("name") == "a2dp-sink"), None)
-                    if profile:
-                        command("wpctl", "set-profile", str(node["id"]), str(profile["index"]))
+        if attempt in (0, 3) and "a2dp-sink" in supported:
+            command("wpctl", "set-profile", str(card["id"]), str(supported["a2dp-sink"]))
         time.sleep(.35)
     return False
 

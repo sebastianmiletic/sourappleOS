@@ -46,6 +46,11 @@ saver_type = Path("/opt/muos/config/settings/power/saver_type")
 if saver_type.is_file():
     update(saver_type, "1\n")
 
+# The saver dims the display while local music continues playing.
+idle_mute = Path("/opt/muos/config/settings/power/idle_mute")
+if idle_mute.is_file():
+    update(idle_mute, "0\n")
+
 drastic = Path("/opt/muos/share/emulator/drastic-trngaje")
 layout = drastic / "resources/bg/640x480/layout.json"
 settings = drastic / "resources/settings.json"
