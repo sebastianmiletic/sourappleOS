@@ -20,3 +20,10 @@ python3 "$project/build-network-profile.py" "$frontend/module/muxnetprofile.c" "
     -I"$project/include" -I"$sdl" -I"$sdl/SDL2" -fPIC -O2 -c "$work/muxnetprofile.c" -o "$work/muxnetprofile.o"
 "$zig" cc -target aarch64-linux-gnu.2.36 -shared -Wl,-soname,libmugar-launch.so \
     "$work/muxlaunch.o" "$work/dvd.o" "$work/muxnetprofile.o" -o "$project/libmugar-launch.so"
+
+cp -R "$frontend/input" "$work/input"
+python3 "$project/build-input.py" "$work/input/common/uinput.c"
+make -s -j4 -C "$work/input" BUILDDIR="$work/input-build" \
+    CC="$zig cc -target aarch64-linux-gnu.2.36 -mcpu=cortex_a53" \
+    CFLAGS="-std=c11 -O2 -D_GNU_SOURCE -ffunction-sections -fdata-sections" LDFLAGS="-Wl,--gc-sections"
+cp "$work/input-build/bin/muinput" "$project/sourapple-muinput"

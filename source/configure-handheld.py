@@ -77,6 +77,22 @@ for path, title, start in (
         if command not in original and original.splitlines().count(start) == 1:
             update(path, original.replace("\n" + start + "\n", "\n" + command + "\n", 1))
 
+# Preserve controller bindings while giving the sidebar dedicated PSP commands.
+psp_controls = Path("/opt/muos/share/emulator/ppsspp/.config/ppsspp/PSP/SYSTEM/controls.ini")
+if psp_controls.is_file():
+    original = psp_controls.read_text()
+    shortcuts = {"Save State": "1-132", "Load State": "1-133", "Next Slot": "1-134",
+                 "Exit App": "1-142"}
+    for name, binding in shortcuts.items():
+        pattern = rf"(?m)^({re.escape(name)}[ \t]*=[ \t]*)([^\r\n]*)$"
+        match = re.search(pattern, original)
+        if not match:
+            original = original.rstrip("\r\n") + f"\n{name} = {binding}\n"
+        elif binding not in match[2].split(","):
+            previous = match[2].rstrip()
+            original = original[:match.start(2)] + (previous + "," if previous else "") + binding + original[match.end(2):]
+    update(psp_controls, original)
+
 # Pickles has a separate launcher for each special-purpose core. Keep its
 # arguments, environment and normal save/exit handling intact.
 for path in sorted(Path("/opt/muos/script/launch").glob("mu-*.sh")):
@@ -223,6 +239,25 @@ SOUR_VOLUME_NOTICE() {
         original = original.replace('U) STEP_CURRENT "$INC" ;;', 'U) STEP_CURRENT "$INC"; SOUR_VOLUME_NOTICE ;;', 1)
         original = original.replace('D) STEP_CURRENT "-$INC" ;;', 'D) STEP_CURRENT "-$INC"; SOUR_VOLUME_NOTICE ;;', 1)
     update(audio, original)
+
+# Keep the stock launcher as a fallback when SourApple is disabled.
+modules = Path("/opt/muos/script/device/module.sh")
+if modules.is_file():
+    original = modules.read_text()
+    if "SOURAPPLE_INPUT()" not in original:
+        newline = original.index("\n")
+        selector = """
+SOURAPPLE_INPUT() {
+    binary=/opt/muos/frontend/muinput
+    custom=/opt/muos/frontend/custom/muinput
+    if [ "$(cat /opt/muos/config/theme/active 2>/dev/null)" = sourapple ] && [ -x "$custom" ]; then
+        binary=$custom
+    fi
+    exec "$binary"
+}
+"""
+        original = original.replace("/opt/muos/frontend/muinput &", "SOURAPPLE_INPUT &")
+        update(modules, original[:newline + 1] + selector + original[newline + 1:])
 
 # F1 2009 (ULUS-10449) can drop an occasional render frame instead of
 # slowing PSP timing and audio. Leave an existing per-game profile in place.

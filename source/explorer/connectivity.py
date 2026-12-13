@@ -9,6 +9,8 @@ import subprocess
 import sys
 import time
 
+import airpods
+
 RUNTIME = Path("/run/sourapple-quick")
 PROFILES = Path("/run/muos/storage/network")
 NETWORK = "/opt/muos/script/init/async/S02network.sh"
@@ -48,19 +50,41 @@ def wifi_options():
     return sorted(profiles, key=lambda entry: entry[2] != "Connected")
 
 
-def options(kind):
+def listening_device(address):
+    info = command("bluetoothctl", "info", address)
+    match = re.search(r"Modalias: bluetooth:v004cp([0-9a-f]{4})", info, re.I)
+    return match[1].lower() if match and match[1].lower() in airpods.SUPPORTED else None
+
+
+def listening_rows(address, product, current=None):
+    if current is None:
+        try:
+            current = airpods.mode(address)
+        except (OSError, ValueError):
+            pass
+    return [(f"airpods:{address}:{mode}", label, "Active" if mode == current else "AirPods listening mode")
+            for mode, label in airpods.MODES.items() if mode != 4 or product in airpods.ADAPTIVE]
+
+
+def options(kind, listening=True):
     if kind == "wifi":
         return wifi_options() + [("settings", "Wi-Fi settings", "Add a network")]
     paired = bluetooth_devices("Paired")
     connected = bluetooth_devices("Connected")
     entries = [(address, name, "Connected" if address in connected else "Paired")
                for address, name in (paired | connected).items()]
-    return sorted(entries, key=lambda entry: entry[2] != "Connected")
+    entries.sort(key=lambda entry: entry[2] != "Connected")
+    if listening:
+        for address in connected:
+            if product := listening_device(address):
+                entries.extend(listening_rows(address, product))
+                break
+    return entries
 
 
-def store_rows(kind):
+def store_rows(kind, entries=None):
     RUNTIME.mkdir(parents=True, exist_ok=True)
-    entries = options(kind)
+    entries = options(kind) if entries is None else entries
     target = RUNTIME / (kind + ".tsv")
     temporary = target.with_suffix(f".{os.getpid()}.tmp")
     lines = []
@@ -115,7 +139,25 @@ def audio_device(address):
 
 
 def select_row(kind, key):
-    entry = next((row for row in options(kind) if row[0] == key), None)
+    if kind == "bluetooth" and key.startswith("airpods:"):
+        address, separator, value = key[8:].rpartition(":")
+        if not separator or address not in bluetooth_devices("Connected"):
+            return
+        product = listening_device(address)
+        requested = int(value) if value.isdecimal() else 0
+        entries = options(kind, listening=False)
+        if not product or requested not in airpods.MODES or (requested == 4 and product not in airpods.ADAPTIVE):
+            return
+        try:
+            confirmed = airpods.mode(address, requested)
+            entries.extend(listening_rows(address, product, confirmed))
+        except OSError:
+            message = "Enable Off in AirPods settings" if requested == 1 else "AirPods did not confirm"
+            entries.extend((row_key, label, message if row_key == key else status)
+                           for row_key, label, status in listening_rows(address, product, 0))
+        store_rows(kind, entries)
+        return
+    entry = next((row for row in options(kind, listening=False) if row[0] == key), None)
     if not entry or entry[0] in ("current", "settings"):
         return
     if kind == "wifi":

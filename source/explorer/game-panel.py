@@ -9,6 +9,7 @@ import signal
 import socket
 import subprocess
 import stat
+import struct
 import sys
 import time
 
@@ -19,6 +20,40 @@ ROOT = Path(__file__).resolve().parent
 SYSTEM = Path("/sys/class/graphics/fb0")
 PICKLES = Path("/run/muos/pickles")
 ART = ROOT.parent / "quick-icons"
+GAME_HOME = Path("/run/sourapple-game-home.sock")
+NATIVE_MENU = Path("/run/sourapple-native-menu")
+PSP_KEYS = {"psp-save": 60, "psp-load": 61, "psp-slot": 62, "psp-quit": 88}
+
+
+def keyboard():
+    fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+    try:
+        fcntl.ioctl(fd, 0x40045564, 1)  # UI_SET_EVBIT, EV_KEY
+        for key in range(1, 89):
+            fcntl.ioctl(fd, 0x40045565, key)  # UI_SET_KEYBIT
+        os.write(fd, struct.pack("@80sHHHHI1024x", b"SourApple Emulator Controls", 3, 0, 0, 1, 0))
+        fcntl.ioctl(fd, 0x5501)  # UI_DEV_CREATE
+        return fd
+    except OSError:
+        os.close(fd)
+        raise
+
+
+def keyboard_press(fd, key):
+    for value in (1, 0):
+        os.write(fd, struct.pack("@llHHi", 0, 0, 1, key, value)
+                 + struct.pack("@llHHi", 0, 0, 0, 0, 0))
+        time.sleep(.08)
+
+
+def open_native(*keys):
+    NATIVE_MENU.touch()
+    try:
+        send_buttons(*keys)
+    finally:
+        NATIVE_MENU.unlink(missing_ok=True)
+
+
 BUTTONS = {304: "select", 305: "back", 310: "prev_tab", 311: "next_tab", 316: "home",
            544: "up", 545: "down", 546: "left", 547: "right"}
 GRAB_INPUT = 0x40044590  # EVIOCGRAB on aarch64 Linux
@@ -274,7 +309,7 @@ def framebuffer_mode():
     return None
 
 
-def panel(emulator, restore_play, session):
+def panel(emulator, restore_play, session, route_fd=None, psp_keys=False):
     from browse import HomeInput
 
     # Draw off-screen. A second fbcon window would switch the emulator's display mode.
@@ -310,21 +345,27 @@ def panel(emulator, restore_play, session):
         os.close(fb)
         return
     metadata = pickles_state() if emulator == "Game" or emulator == "Pickles" else {}
-    options = [] if emulator in ("muOS menu", "Wi-Fi settings") else [("Resume", "")]
-    if metadata.get("saves") and (not metadata.get("menu") or restore_play):
-        options.append(("Quick save", "quicksave"))
-        if metadata.get("quicksave"):
-            options.append(("Quick load", "quickload"))
+    options = [] if emulator in ("muOS menu", "Wi-Fi settings") else [("Continue", "")]
     if metadata:
-        if metadata.get("menu"):
-            options.append(("Save slots & autosave settings", "native"))
-        options.append(("Return Home", "quit"))
+        if metadata.get("saves"):
+            options.append(("Save state", "quicksave"))
+            if metadata.get("quicksave"):
+                options.append(("Load quick save", "quickload"))
+        options.extend((("Save slots & emulator settings", "game-settings"), ("Quit game", "quit")))
     elif session == "drastic":
-        options.append(("Quit game", "drastic-quit"))
+        options.extend((("Emulator settings & save states", "game-settings"), ("Quit game", "drastic-quit")))
     elif session == "ppsspp":
-        options.append(("Emulator menu", "psp-menu"))
+        if psp_keys:
+            options.extend((("Save state", "psp-save"), ("Load state", "psp-load"),
+                            ("Next save slot", "psp-slot")))
+        options.append(("Emulator settings", "game-settings"))
+        if psp_keys:
+            options.append(("Quit game", "psp-quit"))
+    elif session == "game":
+        options.extend((("Emulator settings & saves", "game-settings"), ("Quit game", "exit-game")))
     elif session == "app" and options:
         options.append(("Quit app", "exit"))
+    label = {"ppsspp": "PPSSPP", "drastic": "Nintendo DS"}.get(session, emulator)
     tab = selection = game_selection = 0
     music_focus = 1
     picker = ConnectivityPicker()
@@ -337,10 +378,18 @@ def panel(emulator, restore_play, session):
     cpu = 0
     next_sample = 0
     can_close = time.monotonic() + .32
+    route = socket.socket(fileno=route_fd) if route_fd is not None else None
+    inputs = [controller.fd] + ([route] if route else [])
+    last_home = 0
     try:
         while running:
-            ready = select.select([controller.fd], [], [], .06)[0]
-            data = os.read(controller.fd, controller.event.size * 32) if ready else b""
+            ready = select.select(inputs, [], [], .06)[0]
+            if route in ready and route.recv(1) == b"0":
+                now = time.monotonic()
+                if now > can_close and now - last_home <= .55:
+                    break
+                last_home = now
+            data = os.read(controller.fd, controller.event.size * 32) if controller.fd in ready else b""
             for _, _, kind, code, value in controller.event.iter_unpack(data):
                 if screenshot.feed(kind, code, value):
                     trigger_capture()
@@ -391,7 +440,7 @@ def panel(emulator, restore_play, session):
                 next_sample = now + 1
                 dirty = True
             if dirty:
-                draw_panel(screen, tab, selection, cpu, emulator, options, game_selection, metadata, music_focus, picker)
+                draw_panel(screen, tab, selection, cpu, label, options, game_selection, metadata, music_focus, picker)
                 if read_pixels(screen.renderer, None, format_id, pixels, stride) != 0:
                     raise RuntimeError(gfx.error())
                 # Composite just the panel. Keep the original app visible elsewhere.
@@ -443,7 +492,27 @@ def monitor(emulator, argv):
         return subprocess.call(argv)
     environment = dict(os.environ, SOURAPPLE_PANEL_OWNER="1")
     owner = os.getppid()
-    child = subprocess.Popen(argv, env=environment, process_group=0)
+    game = emulator in ("Game", "Nintendo DS", "PPSSPP", "Pickles")
+    home_route = None
+    psp_keyboard = None
+    if game:
+        NATIVE_MENU.unlink(missing_ok=True)
+        home_route = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK)
+        GAME_HOME.unlink(missing_ok=True)
+        home_route.bind(str(GAME_HOME))
+        try:
+            psp_keyboard = keyboard()
+        except OSError as error:
+            print(f"PSP shortcuts unavailable: {error}", file=sys.stderr)
+    try:
+        child = subprocess.Popen(argv, env=environment, process_group=0)
+    except OSError:
+        if home_route:
+            home_route.close()
+            GAME_HOME.unlink(missing_ok=True)
+        if psp_keyboard is not None:
+            os.close(psp_keyboard)
+        raise
 
     def stop_group():
         group_signal(signal.SIGCONT)
@@ -460,6 +529,7 @@ def monitor(emulator, argv):
         except ProcessLookupError:
             pass
     keys = HomeInput()
+    home_down = False
     last_press = None
     pickles = {}
     was_playing = False
@@ -491,8 +561,12 @@ def monitor(emulator, argv):
                 environment.pop("LD_LIBRARY_PATH", None)
                 environment.pop("LD_PRELOAD", None)
                 with open("/tmp/sourapple-game-panel.log", "a") as log:
-                    result = subprocess.run([sys.executable, __file__, "--panel", emulator, str(int(was_playing)), session],
-                                   env=environment, stderr=log, check=False)
+                    route_fd = home_route.fileno() if home_route else -1
+                    result = subprocess.run(
+                        [sys.executable, __file__, "--panel", emulator, str(int(was_playing)), session,
+                         str(route_fd), str(int(psp_keyboard is not None))],
+                        env=environment, stderr=log, check=False,
+                        pass_fds=(route_fd,) if route_fd >= 0 else ())
             except OSError as error:
                 print(f"Game overlay unavailable: {error}", file=sys.stderr)
             finally:
@@ -501,13 +575,18 @@ def monitor(emulator, argv):
                 return
             action = PANEL_COMMANDS.get(result.returncode)
             try:
-                if was_playing and action not in ("quit", "native") and pickles_state().get("menu"):
+                if was_playing and action not in ("quit", "game-settings") and pickles_state().get("menu"):
                     if not close_pickles_menu():
                         return
                 if action == "drastic-quit":
-                    send_buttons("menu", "start")
-                elif action == "psp-menu":
-                    send_buttons("menu")
+                    open_native("menu", "start")
+                elif action == "game-settings":
+                    if not pickles_state().get("menu"):
+                        open_native("menu")
+                elif action in PSP_KEYS and psp_keyboard is not None:
+                    keyboard_press(psp_keyboard, PSP_KEYS[action])
+                elif action == "exit-game":
+                    group_signal(signal.SIGTERM)
                 elif action == "exit":
                     child.terminate()
                 elif action in ("quicksave", "quickload", "quit"):
@@ -520,20 +599,24 @@ def monitor(emulator, argv):
         while child.poll() is None:
             if owner != 1 and os.getppid() != owner:
                 return stop_group()
-            if keys.fd is not None:
+            inputs = ([keys.fd] if keys.fd is not None else []) + ([home_route] if home_route else [])
+            if inputs:
                 now = time.monotonic()
                 if now >= next_sample and last_press is None and emulator in ("Game", "Pickles"):
                     pickles = pickles_state()
                     next_sample = now + .25
-                if select.select([keys.fd], [], [], .08 if last_press else .25)[0]:
+                ready = select.select(inputs, [], [], .08 if last_press else .25)[0]
+                if keys.fd in ready:
                     keys.check(gesture)
+                if home_route in ready:
+                    event = home_route.recv(1)
+                    if event == b"1":
+                        home_down = True
+                    elif event == b"0" and home_down:
+                        home_down = False
+                        gesture.handle("home")
                 if last_press is not None and time.monotonic() - last_press > .55:
                     last_press = None
-                    if was_playing and pickles_state():
-                        try:
-                            pickles_command("quit")
-                        except OSError as error:
-                            print(f"Pickles action unavailable: {error}", file=sys.stderr)
             else:
                 try:
                     return child.wait(timeout=.25)
@@ -544,6 +627,11 @@ def monitor(emulator, argv):
     finally:
         if keys.fd is not None:
             os.close(keys.fd)
+        if home_route:
+            home_route.close()
+            GAME_HOME.unlink(missing_ok=True)
+        if psp_keyboard is not None:
+            os.close(psp_keyboard)
     if child.returncode:
         print(f"{emulator} exited with status {child.returncode}", file=sys.stderr)
         if emulator == "muOS menu":
@@ -553,12 +641,15 @@ def monitor(emulator, argv):
     return child.returncode
 
 
-PANEL_COMMANDS = {20: "quicksave", 21: "quickload", 22: "quit", 23: "native", 24: "exit", 25: "drastic-quit", 26: "psp-menu"}
+PANEL_COMMANDS = {20: "quicksave", 21: "quickload", 22: "quit", 23: "game-settings", 24: "exit",
+                  25: "drastic-quit", 26: "psp-save", 27: "psp-load", 28: "psp-slot", 29: "psp-quit", 30: "exit-game"}
 
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, lambda _sig, _frame: signal.raise_signal(signal.SIGINT))
     if sys.argv[1] == "--panel":
-        action = panel(sys.argv[2], sys.argv[3] == "1", sys.argv[4])
+        route_fd = int(sys.argv[5]) if len(sys.argv) > 5 else -1
+        action = panel(sys.argv[2], sys.argv[3] == "1", sys.argv[4],
+                       route_fd if route_fd >= 0 else None, sys.argv[6:] == ["1"])
         sys.exit(next((code for code, command in PANEL_COMMANDS.items() if command == action), 0))
     else:
         sys.exit(monitor(sys.argv[1], sys.argv[2:]))
