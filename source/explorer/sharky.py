@@ -2,8 +2,10 @@
 
 import csv
 import io
+import math
 from pathlib import Path
 from statistics import median
+import time
 
 from home_pins import atomic
 from icarus_usb import COMMANDS, Diagnostics
@@ -17,12 +19,15 @@ DIM = (138, 147, 166)
 CYAN = (0, 213, 255)
 GREEN = (53, 224, 123)
 MENU = (
-    ("Device", "Firmware, hardware and USB status", (77, 139, 255), "ID"),
-    ("Wi-Fi", "Access points, channels and signal strength", GREEN, "RF"),
-    ("Bluetooth", "BLE observations and signal strength", CYAN, "BT"),
-    ("Console", "Serial diagnostics and export", (181, 123, 255), ">_"),
-    ("Help", "Commands and hardware requirements", (174, 190, 223), "?"),
+    ("Device", "device"),
+    ("Wi-Fi", "wifi"),
+    ("Bluetooth", "bluetooth"),
+    ("Console", "console"),
+    ("Help", "help"),
 )
+TILE_ART = Path(__file__).resolve().parent.parent / "home-slide"
+REDUCED_MOTION = Path("/opt/muos/config/settings/visual/reduce_motion")
+SLIDE_SECONDS = .21
 CONSOLE, HELP = 3, 4
 COMMAND_NAMES = tuple(COMMANDS)
 RADIOS = {1: "wifi", 2: "ble"}
@@ -39,11 +44,19 @@ def channel_summary(observations):
 
 
 class Sharky:
+    frame_interval = .032
+
     def __init__(self, screen):
         self.screen = screen
         self.diagnostics = Diagnostics()
         self.last_state = None
         self.selection = 0
+        self.slide_target = self.slide_from = 0
+        self.slide_started = None
+        try:
+            self.reduce_motion = REDUCED_MOTION.read_text().strip() == "1"
+        except OSError:
+            self.reduce_motion = False
         self.page = None
         self.scroll = 0
         self.channels = False
@@ -53,7 +66,26 @@ class Sharky:
         self.help_from_console = False
 
     def animating(self):
-        return self.diagnostics.state is not self.last_state
+        return self.diagnostics.state is not self.last_state or (self.page is None and self.slide_started is not None)
+
+    def slide_position(self, now):
+        if self.slide_started is None:
+            return self.slide_target
+        phase = min(1, (now - self.slide_started) / SLIDE_SECONDS)
+        if phase == 1:
+            self.slide_started = None
+            self.slide_target = self.selection
+            return self.slide_target
+        return self.slide_target + (self.slide_from - self.slide_target) * (1 - phase) ** 4
+
+    def move_focus(self, step):
+        now = time.monotonic()
+        self.slide_from = self.slide_position(now)
+        self.slide_target += step
+        self.selection = self.slide_target % len(MENU)
+        self.slide_started = None if self.reduce_motion else now
+        if self.reduce_motion:
+            self.slide_target = self.selection
 
     def close(self):
         self.diagnostics.close()
@@ -73,9 +105,11 @@ class Sharky:
         elif self.page is None:
             if key in ("up", "left", "down", "right"):
                 step = 1 if key in ("down", "right") else -1
-                self.selection = (self.selection + step) % len(MENU)
+                self.move_focus(step)
             elif key == "select":
                 self.page = self.selection
+                self.slide_started = None
+                self.slide_target = self.selection
                 self.scroll = 0
                 self.notice = ""
         elif key in ("up", "down"):
@@ -143,6 +177,25 @@ class Sharky:
     def console_lines(state):
         return state.console or (*state.lines, *state.activity)
 
+    def draw_carousel(self):
+        d = self.screen
+        position = self.slide_position(time.monotonic())
+        first = math.floor(position)
+        slots = range(first - 1, first + 3)
+        for slot in sorted(slots, key=lambda value: -abs(value - position)):
+            offset = slot - position
+            if abs(offset) >= 1.75:
+                continue
+            focus = max(0, 1 - abs(offset))
+            width = round(166 + 102 * focus)
+            height = round(217 + 135 * focus)
+            art = MENU[slot % len(MENU)][1]
+            suffix = "" if abs(offset) <= .5 else "-side"
+            d.image(TILE_ART / f"icarus-{art}{suffix}.png",
+                    round(320 + 206 * offset - width / 2), 269 - height // 2, width, height)
+        for index in range(len(MENU)):
+            d.rounded(283 + 17 * index, 430, 6, 6, 3, TEXT if index == self.selection else BORDER)
+
     def export(self, mode, state):
         try:
             if mode and state.result(mode).observations:
@@ -191,16 +244,7 @@ class Sharky:
         d.text(status or state.status, 56, 73, 18, TEXT, max_width=548)
 
         if self.page is None:
-            for index, (name, note, tint, icon) in enumerate(MENU):
-                y = 124 + index * 59
-                active = index == self.selection
-                d.rounded(22, y, 596, 52, 10, tint if active else SURFACE)
-                if active:
-                    d.rounded(23, y + 1, 594, 50, 9, FOCUS)
-                d.text(icon, 43, y + 13, 19, tint)
-                d.text(name, 88, y + 3, 19, TEXT)
-                d.text(note, 88, y + 28, 14, DIM)
-                d.text("›", 590, y + 12, 21, tint)
+            self.draw_carousel()
         elif mode == "wifi" and self.channels:
             channels = channel_summary(state.wifi.observations)
             d.text("Observed access points · 2.4 GHz", 33, 119, 15, DIM)
@@ -261,7 +305,7 @@ class Sharky:
             if mode == "wifi":
                 hint += "    Y " + ("APs" if self.channels else "Channels")
         elif self.page is None:
-            hint = "D-pad Move    A Open    B Exit"
+            hint = "Left / Right Browse    A Open    B Exit"
         elif self.page == HELP:
             hint = "D-pad Move    A Open in Console    B Back"
         elif self.page == CONSOLE and self.command_picker:

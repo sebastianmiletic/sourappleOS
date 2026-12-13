@@ -125,6 +125,47 @@ draw.ellipse((56, 59, 111, 114), outline="#dceaf1", width=7)
 draw.ellipse((121, 57, 128, 64), fill="#a7d3de")
 app_glyphs = {"photos": camera}
 
+
+def icarus_glyph(kind):
+    image = Image.new("RGBA", (160, 160))
+    pen = ImageDraw.Draw(image)
+    ink = "#e0e7f5"
+    if kind == "device":
+        pen.rounded_rectangle((43, 43, 117, 117), 12, outline=ink, width=6)
+        pen.rounded_rectangle((61, 61, 99, 99), 6, outline=ink, width=5)
+        for at in (59, 80, 101):
+            pen.line((at, 28, at, 43), fill=ink, width=5)
+            pen.line((at, 117, at, 132), fill=ink, width=5)
+            pen.line((28, at, 43, at), fill=ink, width=5)
+            pen.line((117, at, 132, at), fill=ink, width=5)
+    elif kind == "wifi":
+        for radius in (25, 46, 67):
+            pen.arc((80-radius, 112-radius, 80+radius, 112+radius), 224, 316, fill=ink, width=7)
+        pen.ellipse((74, 106, 86, 118), fill=ink)
+    elif kind == "bluetooth":
+        pen.line(((51, 52), (101, 98), (80, 118), (80, 42), (101, 62), (51, 109)),
+                 fill=ink, width=6, joint="curve")
+    elif kind == "console":
+        pen.rounded_rectangle((25, 39, 135, 121), 12, outline=ink, width=6)
+        pen.line(((46, 65), (61, 79), (46, 93)), fill=ink, width=6, joint="curve")
+        pen.line((75, 94, 111, 94), fill=ink, width=6)
+    else:
+        pen.ellipse((37, 37, 123, 123), outline=ink, width=6)
+        pen.arc((65, 54, 94, 83), 182, 81, fill=ink, width=6)
+        pen.line((80, 80, 80, 91), fill=ink, width=6)
+        pen.ellipse((77, 99, 83, 105), fill=ink)
+    return image
+
+
+icarus_cards = (
+    ("icarus-device", None, "Device", "Firmware and USB"),
+    ("icarus-wifi", None, "Wi-Fi", "Access points and channels"),
+    ("icarus-bluetooth", None, "Bluetooth", "Discover BLE devices"),
+    ("icarus-console", None, "Console", "Commands and replies"),
+    ("icarus-help", None, "Help", "Command reference"),
+)
+app_glyphs.update({name: icarus_glyph(name.removeprefix("icarus-")) for name, *_ in icarus_cards})
+
 # A compact, legible four-state signal indicator for the customizable Home header.
 for bars in range(4):
     image = Image.new("RGBA", (32, 32))
@@ -259,10 +300,12 @@ tile_art = (
     ("pin-youtube", None, "YouTube", "Watch videos"),
     ("pin-game", None, "", "Game"),
 )
-for name, photo, title, subtitle in tile_art:
+for name, photo, title, subtitle in (*tile_art, *icarus_cards):
     for suffix, (footer_y, dim) in {
         "": (255, 255), "-compact": (219, 255), "-bright": (157, 191), "-side": (157, 140)
     }.items():
+        if name.startswith("icarus-") and suffix not in ("", "-side"):
+            continue
         alpha = Image.open(project / "assets/home-tile-masks" / f"apps{suffix}.png")
         left, top, right, bottom = alpha.point(lambda value: 255 if value == 255 else 0).getbbox()
         width = right - left
@@ -301,7 +344,8 @@ for name, photo, title, subtitle in tile_art:
             glyph = ImageOps.contain(apple, (size, size), Image.Resampling.NEAREST)
             frame.paste(glyph, ((width - glyph.width) // 2, (art_height - glyph.height) // 2), glyph)
         else:
-            frame = ImageOps.colorize(Image.linear_gradient("L"), "#101e2c", "#356273").resize((width, art_height))
+            colors = ("#131827", "#33446a") if name.startswith("icarus-") else ("#101e2c", "#356273")
+            frame = ImageOps.colorize(Image.linear_gradient("L"), *colors).resize((width, art_height))
             if name in app_glyphs:
                 size = round(width * .62)
                 glyph = app_glyphs[name].resize((size, size), Image.Resampling.LANCZOS)

@@ -37,6 +37,27 @@ class IcarusTests(unittest.TestCase):
         self.app.last_state = self.usb.state
         self.assertFalse(self.app.animating())
 
+    def test_carousel_wraps_and_opens_the_focused_tile(self):
+        with patch("sharky.time.monotonic", return_value=2.0):
+            self.app.handle("left")
+        self.assertEqual(self.app.selection, sharky.HELP)
+        self.assertAlmostEqual(self.app.slide_position(2.0), 0)
+        self.assertEqual(self.app.slide_position(3.0), sharky.HELP)
+        self.assertIsNone(self.app.slide_started)
+        self.app.handle("select")
+        self.assertEqual(self.app.page, sharky.HELP)
+        self.app.handle("back")
+        self.assertEqual(self.app.selection, sharky.HELP)
+
+    def test_carousel_honors_reduced_motion(self):
+        self.app.reduce_motion = True
+        self.app.handle("right")
+        self.app.draw_carousel()
+        art, x, _, width, _ = self.app.screen.image.call_args.args
+        self.assertEqual(art.name, "icarus-wifi.png")
+        self.assertEqual(x + width / 2, 320)
+        self.assertIsNone(self.app.slide_started)
+
     def test_observation_fields_and_optional_address(self):
         ap = parse_observation("wifi", b"> -61 Ch: 6 01:02:03:04:05:06 ESSID: Lab network\r")
         self.assertEqual((ap.name, ap.channel, ap.rssi), ("Lab network", 6, -61))
