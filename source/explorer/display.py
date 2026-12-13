@@ -236,6 +236,10 @@ class Display:
             else:
                 copy(self.renderer, tex, None, bounds)
 
+    def release_image(self, path):
+        if texture := self.art.pop(path, None):
+            destroy_texture(texture)
+
     def close(self):
         for tex, _, _ in self.textures.values():
             destroy_texture(tex)

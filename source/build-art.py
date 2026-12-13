@@ -1,12 +1,11 @@
 """Rasterize the supplied logo and small controller UI assets for muOS."""
 import argparse
-import json
 import math
 import random
 import wave as wav
 import struct
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps
 
 parser = argparse.ArgumentParser()
 parser.add_argument("output", type=Path)
@@ -322,27 +321,49 @@ for name, photo, title, subtitle in tile_art:
 
 explorer = theme / "explorer"
 explorer.mkdir(exist_ok=True)
-columns, rows = 48, 22
-glyphs = " .:-=+*#%@"
-grid = icarus_frame((columns * 9, rows * 16)).convert("L").resize((columns, rows), Image.Resampling.BOX)
-frames = []
-for index in range(12):
-    phase = math.sin(index * math.tau / 12)
-    lines = []
-    for y in range(rows):
-        line = []
-        for x in range(columns):
-            # Deform the high, outer feathers so the body stays centered.
-            side = (x - columns / 2) / (columns / 2)
-            wing = max(0, 1 - y / (rows * .73)) * abs(side)
-            source_x = round(x + phase * wing * side * 9)
-            source_y = round(y - phase * wing * 4)
-            value = grid.getpixel((source_x, source_y)) if 0 <= source_x < columns and 0 <= source_y < rows else 0
-            shade = min(len(glyphs) - 1, int((value / 170) ** .62 * (len(glyphs) - 1))) if value >= 5 else 0
-            line.append(glyphs[shade])
-        lines.append("".join(line).rstrip())
-    frames.append(lines)
-(explorer / "icarus-ascii.json").write_text(json.dumps(frames, separators=(",", ":")) + "\n")
+
+
+def build_icarus_intro(directory):
+    directory.mkdir(exist_ok=True)
+    width, height = 480, 480
+    drawing = icarus_frame((width, height)).convert("L")
+    glyphs = ".:-=+*#%@"
+    font = ImageFont.load_default(size=8)
+
+    def wing_source(x, y, phase):
+        # Two local envelopes let the long feathers move while the body stays anchored.
+        left = max(0, 1 - ((x - 101) / 101) ** 2 - ((y - 121) / 198) ** 2) ** 2
+        right = max(0, 1 - ((x - 411) / 88) ** 2 - ((y - 170) / 181) ** 2) ** 2
+        return x + phase * (29 * left - 25 * right), y + phase * (18 * left + 21 * right)
+
+    for index in range(17):
+        phase = math.sin(index * math.tau / 16)
+        if index in (0, 16):
+            drawing.save(directory / f"{index:02}.png", optimize=True)
+            continue
+        mesh = []
+        for y in range(0, height, 16):
+            for x in range(0, width, 16):
+                box = (x, y, x + 16, y + 16)
+                corners = ((x, y), (x, y + 16), (x + 16, y + 16), (x + 16, y))
+                mesh.append((box, tuple(n for a, b in corners for n in wing_source(a, b, phase))))
+        frame = drawing.transform(drawing.size, Image.Transform.MESH, mesh, Image.Resampling.BICUBIC)
+        # Keep the source's fine strokes and add a small ASCII texture over the figure.
+        grid = frame.resize((width // 5, height // 8), Image.Resampling.BOX)
+        texture = Image.new("L", frame.size)
+        ink = ImageDraw.Draw(texture)
+        for y in range(grid.height):
+            for x in range(grid.width):
+                level = grid.getpixel((x, y))
+                if level >= 20:
+                    glyph = glyphs[min(len(glyphs) - 1, level // 17)]
+                    ink.text((x * 5 + 2, y * 8 + 4), glyph, font=font, fill=min(255, level * 3), anchor="mm")
+        Image.blend(frame, ImageChops.lighter(frame, texture), .26 * abs(phase)).save(
+            directory / f"{index:02}.png", optimize=True
+        )
+
+
+build_icarus_intro(explorer / "icarus-intro")
 
 music_mark = Image.new("RGBA", (29, 29))
 logo = ImageOps.contain(apple, (25, 25), Image.Resampling.NEAREST)

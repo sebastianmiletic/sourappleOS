@@ -1,6 +1,5 @@
 """Controller navigation for Icarus's decorative Bruce-style menus."""
 
-import json
 import math
 from pathlib import Path
 import time
@@ -12,8 +11,8 @@ PINK = (255, 100, 194)
 INK = (8, 9, 17)
 TEXT = (255, 225, 244)
 SELECTED = (64, 23, 55)
-FRAME_TIME = .078
-ASCII_ART = Path(__file__).with_name("icarus-ascii.json")
+FRAME_TIME = .085
+INTRO_ART = Path(__file__).with_name("icarus-intro")
 
 # Order follows Bruce's MainMenu::begin(); selection is purely decorative.
 ENTRIES = (
@@ -58,10 +57,8 @@ class Sharky:
         self.index = 0
         self.row = None
         self.config_page = None
-        try:
-            self.intro = json.loads(ASCII_ART.read_text())
-        except (OSError, ValueError):
-            self.intro = []
+        self.intro = sorted(INTRO_ART.glob("*.png"))
+        self.intro_frame = None
         self.intro_started = time.monotonic()
         if hasattr(gfx, "open_font"):
             pixel_face = b"/opt/muos/share/font/internal/Micro Knight Plus.ttf"
@@ -70,12 +67,6 @@ class Sharky:
                     font = gfx.open_font(pixel_face, size)
                     if font:
                         screen.epic_fonts[name] = font
-            if self.intro and "icarus-ascii" not in screen.epic_fonts:
-                mono = gfx.open_font(b"/opt/muos/share/font/JetBrainsMono/JetBrainsMono-Medium.ttf", 15)
-                if mono:
-                    screen.epic_fonts["icarus-ascii"] = mono
-                else:
-                    self.intro = []
 
     def _rows(self):
         return CONFIG_PAGES[self.config_page] if self.config_page else SUBMENUS[ENTRIES[self.index][1]]
@@ -114,6 +105,21 @@ class Sharky:
 
     def draw(self):
         screen = self.screen
+        if self.intro:
+            index = int((time.monotonic() - self.intro_started) / FRAME_TIME)
+            if index < len(self.intro):
+                path = self.intro[index]
+                if self.intro_frame is not None and self.intro_frame != path:
+                    screen.release_image(self.intro_frame)
+                self.intro_frame = path
+                screen.box(0, 0, 640, 480, (0, 0, 0))
+                screen.image(path, 80, 0, 480, 480)
+                screen.text("ICARUS", 28, 22, 27, PINK, face="sharky")
+                return
+            self.intro = []
+        if self.intro_frame is not None:
+            screen.release_image(self.intro_frame)
+            self.intro_frame = None
         name, symbol = ENTRIES[self.index]
         screen.box(0, 0, 640, 480, INK)
 
@@ -122,14 +128,6 @@ class Sharky:
         screen.text(title, 28, 22, 27, PINK, face="sharky")
         self._line(11, 65, 628, 65, PINK, 1)
         self._line(11, 419, 628, 419, PINK, 1)
-        if self.intro:
-            frame = int((time.monotonic() - self.intro_started) / FRAME_TIME)
-            if frame < len(self.intro):
-                for row, line in enumerate(self.intro[frame]):
-                    if line:
-                        screen.text(line, 104, 76 + 15 * row, 15, TEXT, face="icarus-ascii")
-                return
-            self.intro = []
         if self.row is not None:
             rows = self._rows() + ("Back",)
             for index, label in enumerate(rows):
