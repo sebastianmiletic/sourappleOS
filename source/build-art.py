@@ -37,7 +37,7 @@ boot_path.parent.mkdir(parents=True, exist_ok=True)
 boot.save(boot_path)
 palette = "#c7ccdb"
 for name in ("home", "settings", "clock", "title", "empty", "play", "pause", "previous", "next",
-             "song", "playlist", "search", "add", "download"):
+             "song", "playlist", "search", "add", "download", "save", "load", "slots", "exit", "mods"):
     image = Image.new("RGBA", (32, 32))
     pen = ImageDraw.Draw(image)
     if name == "home":
@@ -84,6 +84,27 @@ for name in ("home", "settings", "clock", "title", "empty", "play", "pause", "pr
         pen.line((16, 4, 16, 21), fill=palette, width=3)
         pen.line((9, 15, 16, 22, 23, 15), fill=palette, width=3)
         pen.line((6, 27, 26, 27), fill=palette, width=2)
+    elif name in ("save", "load"):
+        pen.rounded_rectangle((5, 10, 27, 28), 3, outline=palette, width=2)
+        pen.rectangle((10, 9, 22, 12), fill=(0, 0, 0, 0))
+        if name == "save":
+            pen.line((16, 4, 16, 20), fill=palette, width=2)
+            pen.line((11, 15, 16, 20, 21, 15), fill=palette, width=2)
+        else:
+            pen.line((16, 4, 16, 21), fill=palette, width=2)
+            pen.line((11, 9, 16, 4, 21, 9), fill=palette, width=2)
+    elif name == "slots":
+        pen.rounded_rectangle((5, 5, 22, 21), 3, outline=palette, width=2)
+        pen.line((25, 10, 27, 10, 27, 27, 10, 27, 10, 24), fill=palette, width=2)
+        pen.line((10, 13, 17, 13), fill=palette, width=2)
+    elif name == "exit":
+        pen.line((13, 5, 5, 5, 5, 26, 13, 26), fill=palette, width=2)
+        pen.line((11, 15, 27, 15), fill=palette, width=2)
+        pen.line((21, 9, 27, 15, 21, 21), fill=palette, width=2)
+    elif name == "mods":
+        pen.rounded_rectangle((6, 6, 26, 26), 4, outline=palette, width=2)
+        pen.line((6, 16, 26, 16), fill=palette, width=2)
+        pen.line((16, 6, 16, 26), fill=palette, width=2)
     else:
         pen.polygon([(11,6),(26,16),(11,26)], fill=palette)
     image.save(icons / (name+".png"))

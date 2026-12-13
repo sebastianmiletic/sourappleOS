@@ -217,6 +217,38 @@ def draw_quick(screen, selection, cpu, music_focus):
     screen.text(f"{duration // 60}:{duration % 60:02}", 342, 401, 13, align="right")
 
 
+GAME_ICONS = {
+    "": "play",
+    "quicksave": "save",
+    "psp-save": "save",
+    "quickload": "load",
+    "psp-load": "load",
+    "psp-slot": "slots",
+    "game-settings": "settings",
+}
+
+
+def draw_game(screen, label, options, selection, metadata):
+    fps = metadata.get("fps")
+    screen.text(metadata.get("name") or label, 22, 67, 21, max_width=229 if fps else 329)
+    if fps:
+        screen.text(f"{fps:.1f} FPS", 351, 73, 14, SLATE, align="right")
+    for index, (title, action) in enumerate(options):
+        y = 106 + index * 53
+        focused = index == selection
+        if focused:
+            rounded(screen, 18, y, 340, 46, 8, (112, 126, 163))
+            rounded(screen, 19, y + 1, 338, 44, 7, FOCUS)
+        else:
+            rounded(screen, 18, y, 340, 46, 8, (25, 30, 44))
+        rounded(screen, 26, y + 7, 32, 32, 6, (65, 77, 106) if focused else EDGE)
+        icon(screen, GAME_ICONS.get(action, "exit"), 32, y + 13, 20)
+        screen.text(title, 69, y + 11, 16, max_width=245)
+        if focused:
+            rounded(screen, 321, y + 12, 23, 22, 8, (70, 83, 113))
+            screen.text("A", 332, y + 13, 14, align="center")
+
+
 def draw_panel(screen, tab, selection, cpu, label, options=(), game_selection=0, metadata=None, music_focus=1, picker=None):
     rounded(screen, 0, 0, 376, 480, 12, INK)
     symbols = ("settings", "fps") if options else ("settings",)
@@ -234,15 +266,7 @@ def draw_panel(screen, tab, selection, cpu, label, options=(), game_selection=0,
     if tab == 0:
         draw_quick(screen, selection, cpu, music_focus)
     else:
-        metadata = metadata or {}
-        screen.text(metadata.get("name") or label, 22, 79, 20, max_width=326)
-        if metadata.get("fps"):
-            screen.text(f"{metadata['fps']:.1f} FPS", 22, 107, 15)
-        for index, (title, _) in enumerate(options):
-            y = 138 + index * 46
-            if index == game_selection:
-                rounded(screen, 19, y, 337, 41, 8, FOCUS)
-            screen.text(title, 34, y + 11, 17)
+        draw_game(screen, label, options, game_selection, metadata or {})
     hint = "L/R Tabs     A Select     B Back" if options else "D-pad Adjust     A Select     B Back"
     if tab == 0 and selection == 3:
         hint = "Left / Right Choose    A Select    B Back"

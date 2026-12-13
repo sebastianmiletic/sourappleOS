@@ -354,13 +354,29 @@ function love.draw()
         text(finish,342-font[13]:getWidth(finish),403,13)
     else
         local title=({pause='Balatro',mods='Installed mods',catalogue='Mod catalogue'})[tab]
-        text(title,22,69,23)
+        text(title,22,67,21)
         local entries=rowValues()
         local first=math.max(1,math.min(index-3,#entries-5))
         for row=first,math.min(first+5,#entries) do
-            local y=108+(row-first)*43
-            if row==index then fill(18,y,338,38,{.18,.21,.29,1},7) end
-            text(entries[row],27,y+9,16)
+            local y=tab=='pause' and 106+(row-first)*53 or 108+(row-first)*43
+            if tab=='pause' then
+                if row==index then
+                    fill(18,y,340,46,{.44,.49,.64,1},8)
+                    fill(19,y+1,338,44,{.18,.21,.30,1},7)
+                else
+                    fill(18,y,340,46,{.10,.12,.17,1},8)
+                end
+                fill(26,y+7,32,32,row==index and {.25,.30,.42,1} or {.18,.21,.27,1},6)
+                icon(({'play','settings','mods','exit'})[row],30,y+11)
+                text(entries[row],69,y+14,16)
+                if row==index then
+                    fill(321,y+12,23,22,{.27,.33,.44,1},8)
+                    text('A',327,y+15,14)
+                end
+            else
+                if row==index then fill(18,y,338,38,{.18,.21,.29,1},7) end
+                text(entries[row],27,y+9,16)
+            end
             if tab=='mods' then
                 for _,mod in ipairs(localMods) do
                     if mod[1]==entries[row] then
