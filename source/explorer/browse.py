@@ -656,6 +656,8 @@ def main():
             time.sleep(max(0, delay + .025 - time.monotonic()))
             delay = time.monotonic()
     finally:
+        if mode == "sharky":
+            app.close()
         if home_input.fd is not None:
             os.close(home_input.fd)
         for handle in opened:

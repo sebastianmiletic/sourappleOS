@@ -27,3 +27,9 @@ USB host role is already working with the current cable and connection. The firs
 5. **Acceptance tests.** Prove the real UART request and response on this handheld. Verify cable removal during idle and during a request, reconnect without command replay, timeout recovery, and operation with another USB device present. Test each physical button, validate passive inventory against an access point you control, and measure peak RSS and unused-connection CPU use. Confirm USB power stability separately during the hardware run.
 
 Phase 1 verified USB enumeration and userspace access. The ESP32 was left running its existing firmware. UART communication, firmware version, passive inventory, and reconnect behavior remain for the implementation phases.
+
+## Live identification
+
+The attached ESP32 DevKit V1 has an ESP-WROOM-32 module and the CP2102 bridge described above. Its existing firmware replied at 115200 baud and identified itself as Marauder v1.21.1 with the `ESP32 LDDB` firmware target. The target name comes from the flashed build.
+
+Open Icarus with the USB cable connected to see the Device screen. Start opens diagnostics from the visual menu. Left and Right switch between Device and Serial log. A requests identification again, Select cycles baud rates, X exports the redacted response to `MUOS/diagnostics/icarus-device.txt`, and B returns to the visual menu. Identification runs once when the bridge is detected and again after re-enumeration. The current command surface is firmware identification.

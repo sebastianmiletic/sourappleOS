@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.modules.setdefault("display", types.ModuleType("display"))
 MODULE_PATH = Path(__file__).resolve().parents[1] / "source/explorer/sharky.py"
+sys.path.insert(0, str(MODULE_PATH.parent))
 spec = importlib.util.spec_from_file_location("sourapple_sharky", MODULE_PATH)
 sharky = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sharky)

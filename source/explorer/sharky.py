@@ -5,6 +5,8 @@ from pathlib import Path
 import time
 
 import display as gfx
+from home_pins import atomic
+from icarus_usb import Diagnostics, bridges
 
 
 PINK = (255, 100, 194)
@@ -62,6 +64,11 @@ class Sharky:
         self.intro = sorted(INTRO_ART.glob("*.png"))
         self.intro_frame = None
         self.intro_started = None
+        self.diagnostics = Diagnostics() if bridges() else None
+        self.diagnostic_state = None
+        self.log_view = False
+        self.log_scroll = 0
+        self.notice = ""
         if hasattr(gfx, "open_font"):
             pixel_face = b"/opt/muos/share/font/internal/Micro Knight Plus.ttf"
             for name, size in (("sharky", 27), ("sharky-title", 62), ("sharky-row", 34)):
@@ -75,10 +82,44 @@ class Sharky:
 
     def animating(self):
         # Draw once after the last frame to reveal the carousel on time.
-        return bool(self.intro)
+        return bool(self.intro or (self.diagnostics and self.diagnostics.state is not self.diagnostic_state))
+
+    def close(self):
+        if self.diagnostics:
+            self.diagnostics.close()
+            self.diagnostics = None
 
     def handle(self, key):
         self.intro = []
+        if self.diagnostics:
+            if key == "home":
+                return False
+            if key == "back":
+                self.close()
+            elif key in ("left", "right"):
+                self.log_view = key == "right"
+            elif key == "start":
+                self.log_view = False
+            elif key in ("up", "down") and self.log_view:
+                limit = max(0, len(self.diagnostics.state.lines) - 10)
+                self.log_scroll = max(0, min(limit, self.log_scroll + (1 if key == "down" else -1)))
+            elif key in ("select", "native"):
+                self.notice = ""
+                self.diagnostics.refresh(step=int(key == "native"))
+            elif key == "edit" and self.diagnostics.state.fields:
+                try:
+                    report = Path("/mnt/mmc/MUOS/diagnostics/icarus-device.txt")
+                    atomic(report, "\n".join(self.diagnostics.state.lines) + "\n")
+                    self.notice = "Saved to MUOS/diagnostics/icarus-device.txt"
+                except OSError:
+                    self.notice = "Could not save the report"
+            return True
+        if key == "start":
+            self.log_view = False
+            self.log_scroll = 0
+            self.notice = ""
+            self.diagnostics = Diagnostics()
+            return True
         if key == "home" or (key == "back" and self.row is None):
             return False
         if self.row is not None:
@@ -125,6 +166,9 @@ class Sharky:
         if self.intro_frame is not None:
             screen.release_image(self.intro_frame)
             self.intro_frame = None
+        if self.diagnostics:
+            self.draw_diagnostics()
+            return
         name, symbol = ENTRIES[self.index]
         screen.box(0, 0, 640, 480, INK)
 
@@ -152,7 +196,38 @@ class Sharky:
         self._arrow(578, 224, 1)
         self._icon(symbol, 320, 213)
         screen.text(name, 320, 327, 62, TEXT, face="sharky-title", align="center")
-        screen.text("A Open     B Exit", 28, 432, 27, PINK, face="sharky")
+        screen.text("A Open   START USB   B Exit", 28, 432, 27, PINK, face="sharky")
+
+    def draw_diagnostics(self):
+        screen = self.screen
+        state = self.diagnostics.state
+        if state is not self.diagnostic_state:
+            self.log_scroll = 0
+        self.diagnostic_state = state
+        screen.box(0, 0, 640, 480, INK)
+        screen.text("ICARUS / USB", 26, 20, 27, PINK, face="sharky")
+        screen.text(f"{self.diagnostics.baud} baud", 614, 23, 17, TEXT, align="right")
+        self._line(26, 60, 614, 60, PINK, 1)
+        screen.text(state.status, 26, 78, 21, TEXT, max_width=586)
+        for x, name, active in ((26, "Device", not self.log_view), (151, "Serial log", self.log_view)):
+            if active:
+                screen.box(x, 121, 121, 34, SELECTED)
+            screen.text(name, x + 12, 127, 17, PINK if active else TEXT)
+        if self.log_view:
+            for index, line in enumerate(state.lines[self.log_scroll:self.log_scroll + 10]):
+                screen.text(line, 29, 171 + index * 22, 15, TEXT, max_width=580)
+        else:
+            if state.fields:
+                for index, (name, value) in enumerate(state.fields):
+                    y = 177 + index * 40
+                    screen.text(name, 30, y, 17, PINK)
+                    screen.text(value, 224, y - 2, 20, TEXT, max_width=380)
+            else:
+                screen.text("Firmware information appears here after identification.", 30, 176, 17, TEXT, max_width=580)
+        if self.notice:
+            screen.text(self.notice, 26, 402, 16, TEXT, max_width=590)
+        self._line(26, 433, 614, 433, PINK, 1)
+        screen.text("D-pad Navigate    A Refresh    B Back    SELECT Baud    X Export", 26, 449, 15, TEXT)
 
     def _line(self, x1, y1, x2, y2, tint=PINK, width=5):
         # SDL_RenderDrawLine is one pixel wide; Bruce's TFT strokes scale up with its UI.

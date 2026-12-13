@@ -23,7 +23,7 @@ files = {
     "mnt/mmc/MUOS/logo/sourappleOS.png": project / "sourappleOS.png",
     "mnt/mmc/MUOS/development/sourapple-configure.py": source / "configure-handheld.py",
 }
-for name in ("browse.py", "customize.py", "display.py", "sharky.py", "game-panel.py", "game_audio.py", "library.py", "quick-status.sh", "detnsw.py", "home_pins.py", "connectivity.py", "airpods.py", "music_ui.py", "music_store.py", "music_bluetooth.py", "wave-music.py", "wave-controls.sh", "photos.py",
+for name in ("browse.py", "customize.py", "display.py", "sharky.py", "icarus_usb.py", "game-panel.py", "game_audio.py", "library.py", "quick-status.sh", "detnsw.py", "home_pins.py", "connectivity.py", "airpods.py", "music_ui.py", "music_store.py", "music_bluetooth.py", "wave-music.py", "wave-controls.sh", "photos.py",
              "BRUCE-UI-LICENSE", "BRUCE-UI-ATTRIBUTION.md"):
     files[f"mnt/mmc/MUOS/theme/sourapple/explorer/{name}"] = source / "explorer" / name
 files["mnt/mmc/MUOS/theme/sourapple/explorer/detnsw-ca.pem"] = project / "assets/detnsw-ca.pem"
