@@ -270,13 +270,45 @@ SOURAPPLE_INPUT() {
         original = original.replace("/opt/muos/frontend/muinput &", "SOURAPPLE_INPUT &")
         update(modules, original[:newline + 1] + selector + original[newline + 1:])
 
-# F1 2009 (ULUS-10449) can drop an occasional render frame instead of
-# slowing PSP timing and audio. Leave an existing per-game profile in place.
-psp_system = Path("/opt/muos/share/emulator/ppsspp/.config/ppsspp/PSP/SYSTEM")
-f1_profile = psp_system / "ULUS10449_ppsspp.ini"
-if psp_system.is_dir() and not f1_profile.exists():
-    with f1_profile.open("x") as f:
-        f.write("[Graphics]\nInternalResolution = 1\nFrameSkip = 1\nAutoFrameSkip = True\n")
+def set_ini_values(contents, section, values):
+    header = re.search(rf"(?m)^\[{re.escape(section)}\][ \t]*$", contents)
+    if not header:
+        contents = contents.rstrip() + f"\n\n[{section}]\n"
+        return contents + "".join(f"{key} = {value}\n" for key, value in values.items())
+    start = header.end()
+    following = re.search(r"(?m)^\[", contents[start:])
+    end = start + following.start() if following else len(contents)
+    existing = contents[start:end]
+    for key, value in values.items():
+        option = rf"(?m)^({re.escape(key)}[ \t]*=[ \t]*).*$"
+        existing, count = re.subn(option, lambda match: match[1] + value, existing)
+        if not count:
+            existing = existing.rstrip() + f"\n{key} = {value}\n"
+    return contents[:start] + existing + contents[end:]
+
+
+# US and European releases share the same performance settings. Keep other
+# per-game settings and memory-stick data intact.
+if psp_controls.parent.is_dir():
+    for game_id in ("ULUS10449", "ULES01355"):
+        profile = psp_controls.parent / f"{game_id}_ppsspp.ini"
+        if not profile.exists():
+            profile.touch()
+        contents = set_ini_values(profile.read_text(), "General", {
+            "CacheFullIsoInRam": "False",
+            "RewindSnapshotInterval": "0",
+            "AskForExitConfirmationAfterSeconds": "0",
+        })
+        contents = set_ini_values(contents, "Graphics", {
+            "InternalResolution": "1",
+            "FrameSkip": "1",
+            "FrameSkipType": "0",
+            "AutoFrameSkip": "False",
+            "TexScalingLevel": "1",
+            "TexDeposterize": "False",
+            "AnisotropyLevel": "0",
+        })
+        update(profile, contents)
 
 # Let the firmware own link setup, DHCP, connection status and auto-connect.
 # The enterprise credentials are in a separate root-only config fragment.

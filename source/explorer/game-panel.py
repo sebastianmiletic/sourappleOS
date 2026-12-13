@@ -23,7 +23,8 @@ PICKLES = Path("/run/muos/pickles")
 ART = ROOT.parent / "quick-icons"
 GAME_HOME = Path("/run/sourapple-game-home.sock")
 NATIVE_MENU = Path("/run/sourapple-native-menu")
-PSP_KEYS = {"psp-save": 60, "psp-load": 61, "psp-slot": 62, "psp-quit": 88}
+PSP_RETURN_HOME = Path("/run/sourapple-psp-return-home")
+PSP_KEYS = {"psp-save": 60, "psp-load": 61, "psp-slot": 62}
 QUIT_ACTIONS = {"quit", "drastic-quit", "psp-quit", "exit-game", "exit"}
 
 
@@ -401,8 +402,7 @@ def panel(emulator, restore_play, session, route_fd=None, psp_keys=False):
             options.extend((("Save state", "psp-save"), ("Load state", "psp-load"),
                             ("Next save slot", "psp-slot")))
         options.append(("Emulator settings", "game-settings"))
-        if psp_keys:
-            options.append(("Quit game", "psp-quit"))
+        options.append(("Quit game", "psp-quit"))
     elif session == "game":
         options.extend((("Emulator settings & saves", "game-settings"), ("Quit game", "exit-game")))
     elif session == "app" and options:
@@ -529,7 +529,7 @@ def panel(emulator, restore_play, session, route_fd=None, psp_keys=False):
 
 def inspect_session(group, emulator):
     if emulator not in ("Game", "Nintendo DS", "PPSSPP", "Pickles"):
-        return "app"
+        return "app", None
     for process in Path("/proc").glob("[0-9]*"):
         record = gfx.read(process / "stat")
         end = record.rfind(")")
@@ -540,10 +540,29 @@ def inspect_session(group, emulator):
             continue
         name = record[record.find("(") + 1:end]
         if name == "drastic":
-            return "drastic"
+            return "drastic", int(process.name)
         if name == "PPSSPP":
-            return "ppsspp"
-    return "game"
+            return "ppsspp", int(process.name)
+    return "game", None
+
+
+def quit_psp(pid, group, keyboard_fd):
+    try:
+        if os.getpgid(pid) != group:
+            return
+        status = Path(f"/proc/{pid}/status").read_text()
+    except (FileNotFoundError, ProcessLookupError):
+        return
+    caught = next((int(line.split()[1], 16) for line in status.splitlines()
+                   if line.startswith("SigCgt:")), 0)
+    if caught & (1 << (signal.SIGTERM - 1)):
+        # SDL converts this signal to SDL_QUIT and PPSSPP runs NativeShutdown.
+        os.kill(pid, signal.SIGTERM)
+    elif keyboard_fd is not None:
+        keyboard_press(keyboard_fd, 88)  # F12, the PPSSPP Exit App binding
+    else:
+        return
+    PSP_RETURN_HOME.touch()
 
 
 def monitor(emulator, argv):
@@ -617,7 +636,7 @@ def monitor(emulator, argv):
             if framebuffer_mode() is None:
                 return
             result = None
-            session = inspect_session(child.pid, emulator)
+            session, emulator_pid = inspect_session(child.pid, emulator)
             with isolate_game_audio(child.pid):
                 try:
                     group_signal(signal.SIGSTOP)
@@ -647,6 +666,8 @@ def monitor(emulator, argv):
                 elif action == "game-settings":
                     if not pickles_state().get("menu"):
                         open_native("menu")
+                elif action == "psp-quit":
+                    quit_psp(emulator_pid, child.pid, psp_keyboard)
                 elif action in PSP_KEYS and psp_keyboard is not None:
                     keyboard_press(psp_keyboard, PSP_KEYS[action])
                 elif action == "exit-game":

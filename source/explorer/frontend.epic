@@ -52,11 +52,16 @@ RUN_CONTENT_LOADER() {
 
 	while [ -s "$ROM_GO" ]; do
 		LOG_INFO "$0" 0 "FRONTEND" "Content loader triggered"
+		rm -f /run/sourapple-psp-return-home
 		case "$(sed -n '9p' "$ROM_GO")" in
 			[Bb]alatro.sh) /opt/muos/script/mux/launch.sh ;; # Balatro has its own Mods and Game tabs.
 			*) RUN_SOUR_PANEL "Game" /opt/muos/script/mux/launch.sh ;;
 		esac
 		SET_DEFAULT_GOVERNOR
+		if [ -e /run/sourapple-psp-return-home ]; then
+			rm -f /run/sourapple-psp-return-home "$SAFE_QUIT"
+			SAFE_WRITE "launcher" "$ACT_GO"
+		fi
 	done
 
 	[ -s "$ACT_GO" ] || SAFE_WRITE "launcher" "$ACT_GO"
@@ -304,12 +309,7 @@ while :; do
 
 		credits) /opt/muos/frontend/mucredits ;;
 		terminal)
-			codex_tools=/mnt/mmc/MUOS/theme/sourapple/explorer
-			if [ "$(GET_VAR "config" "theme/active")" = sourapple ] && [ -x "$codex_tools/codex-shell.sh" ]; then
-				RUN_SOUR_PANEL "Mustard Terminal" /opt/muos/frontend/muxterm -s 15 --osk-layout "$codex_tools/codex-osk.conf" -- "$codex_tools/codex-shell.sh"
-			else
-				RUN_SOUR_PANEL "Mustard Terminal" /opt/muos/frontend/muxterm
-			fi
+			RUN_SOUR_PANEL "Mustard Terminal" /opt/muos/frontend/muxterm
 			WAVE_RETURN_AFTER_APP
 			;;
 		reboot) exec /opt/muos/script/mux/quit.sh reboot frontend ;;
