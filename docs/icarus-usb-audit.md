@@ -47,3 +47,7 @@ Icarus opens directly to a D-pad dashboard inspired by [ESP32 Marauder Desktop](
 | Additional bands and external radios | UNSUPPORTED | The fitted ESP-WROOM-32 has a shared 2.4 GHz radio and the specified board has no external radio or GPS module. |
 
 Icarus uses the already flashed firmware and sends only the fixed diagnostic requests. The handheld client is built and tested independently of firmware compilation. [ESP32 radio coexistence documentation](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-guides/coexist.html)
+
+## Upstream serial framing
+
+Marauder v1.21.1 answers a `protocolinfo --machine` request with an `@MARAUDER:` JSON envelope. Icarus matches protocol version, request identity, command, and success status. The envelope reports the firmware version and storage protocol capabilities. The device's human-readable `info` response supplies the board name, SDK, and SD card fields. The official envelope is separate from the custom Desktop firmware's `@J` status and list formats. Icarus verifies the official handshake when available and uses the installed build's observed text replies for its scan views. [Tagged firmware source](https://github.com/justcallmekoko/ESP32Marauder/blob/v1.21.1/esp32_marauder/CommandLine.cpp)

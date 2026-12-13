@@ -440,6 +440,7 @@ def panel(emulator, restore_play, session, route_fd=None, psp_keys=False, audio_
     cpu = 0
     next_sample = 0
     can_close = time.monotonic() + .32
+    home_exits = emulator not in ("muOS menu", "Wi-Fi settings")
     route = socket.socket(fileno=route_fd) if route_fd is not None else None
     inputs = [controller.fd] + ([route] if route else [])
     last_home = 0
@@ -448,9 +449,10 @@ def panel(emulator, restore_play, session, route_fd=None, psp_keys=False, audio_
             ready = select.select(inputs, [], [], .06)[0]
             if route in ready and route.recv(1) == b"0":
                 now = time.monotonic()
-                if now > can_close and now - last_home <= .55:
-                    break
-                last_home = now
+                if now > can_close:
+                    if last_home and now - last_home <= .55:
+                        break
+                    last_home = now
             data = os.read(controller.fd, controller.event.size * 32) if controller.fd in ready else b""
             for _, _, kind, code, value in controller.event.iter_unpack(data):
                 if screenshot.feed(kind, code, value):
@@ -466,8 +468,12 @@ def panel(emulator, restore_play, session, route_fd=None, psp_keys=False, audio_
                     # Leave on release so the resumed app never sees a stray Back.
                     if value == 0:
                         if mapped == "home" and time.monotonic() > can_close:
-                            running = False
-                            break
+                            now = time.monotonic()
+                            if not home_exits or (last_home and now - last_home <= .55):
+                                running = False
+                                break
+                            last_home = now
+                            continue
                         if quit_focus is not None and mapped in ("back", "select"):
                             if mapped == "select" and quit_focus == 1:
                                 return options[game_selection][1]
@@ -510,6 +516,8 @@ def panel(emulator, restore_play, session, route_fd=None, psp_keys=False, audio_
                         job = subprocess.Popen(["/bin/sh", str(ROOT / "wave-controls.sh"), action])
                 dirty |= bool(key)
             now = time.monotonic()
+            if home_exits and last_home and now - last_home > .55:
+                return "home-exit"
             if now >= network_refresh and (network_job is None or network_job.poll() is not None):
                 network_job = subprocess.Popen(["/bin/sh", str(ROOT / "quick-status.sh")])
                 network_refresh = now + 4
@@ -630,6 +638,20 @@ def monitor(emulator, argv):
             os.killpg(child.pid, sig)
         except ProcessLookupError:
             pass
+
+    def return_home(session, pid):
+        if session == "ppsspp":
+            quit_psp(pid, child.pid, psp_keyboard)
+        elif session == "drastic":
+            PSP_RETURN_HOME.touch()
+            open_native("menu", "start")
+        elif game and pickles_state():
+            PSP_RETURN_HOME.touch()
+            pickles_command("quit")
+        else:
+            if game:
+                PSP_RETURN_HOME.touch()
+            group_signal(signal.SIGTERM)
     keys = HomeInput()
     home_down = False
     last_press = None
@@ -681,7 +703,9 @@ def monitor(emulator, argv):
                 if was_playing and action not in ("quit", "game-settings") and pickles_state().get("menu"):
                     if not close_pickles_menu():
                         return
-                if action == "drastic-quit":
+                if action == "home-exit":
+                    return_home(session, emulator_pid)
+                elif action == "drastic-quit":
                     open_native("menu", "start")
                 elif action == "game-settings":
                     if not pickles_state().get("menu"):
@@ -726,20 +750,7 @@ def monitor(emulator, argv):
                     last_press = None
                     if emulator == "muOS menu":
                         continue
-                    session, emulator_pid = inspect_session(child.pid, emulator)
-                    if session == "ppsspp":
-                        quit_psp(emulator_pid, child.pid, psp_keyboard)
-                    elif session == "drastic":
-                        PSP_RETURN_HOME.touch()
-                        open_native("menu", "start")
-                    elif game and pickles_state():
-                        PSP_RETURN_HOME.touch()
-                        pickles_command("quit")
-                    else:
-                        if game:
-                            PSP_RETURN_HOME.touch()
-                        # Give the child a chance to close its own resources.
-                        group_signal(signal.SIGTERM)
+                    return_home(*inspect_session(child.pid, emulator))
             else:
                 try:
                     return child.wait(timeout=.25)
@@ -766,7 +777,7 @@ def monitor(emulator, argv):
 
 PANEL_COMMANDS = {20: "quicksave", 21: "quickload", 22: "quit", 23: "game-settings", 24: "exit",
                   25: "drastic-quit", 26: "psp-save", 27: "psp-load", 28: "psp-slot", 29: "psp-quit", 30: "exit-game",
-                  31: "terminal-settings"}
+                  31: "terminal-settings", 32: "home-exit"}
 
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, lambda _sig, _frame: signal.raise_signal(signal.SIGINT))

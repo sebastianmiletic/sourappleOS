@@ -61,9 +61,11 @@ Game wallpapers use official artwork from [Balatro](https://www.playbalatro.com/
 
 The supplied Apple artwork is in `assets/sourapple.jpg`. Home shows the pixel logo and the bootloader uses the matching full-screen artwork. The update uses the cropped logo as the DVD sprite. Double-tap Power to start it. A single Power tap goes through muOS suspend after the 420 ms gesture window. Each wall bounce has a 5% chance to aim the next pass toward a corner.
 
-OpenCloud for muOS 0.1.5 is bundled as a package and launches from its Home tile. Saved account activity uses OpenCloud’s own device sign-in. The restore script uses the device's FFmpeg for streaming. GitHub is the official CLI in a terminal launcher and needs its own sign-in. YouTube searches public videos and hands supported streams to the built-in player.
+OpenCloud for muOS 0.1.5 is bundled as a package and launches from its Home tile. Saved account activity uses OpenCloud’s own device sign-in. The restore script uses the device's FFmpeg for streaming. GitHub is the official CLI in a terminal launcher and needs its own sign-in. The YouTube tile opens the mobile site through the existing browser runtime. When that runtime is unavailable, the terminal launcher can search for public streams with yt-dlp.
 
-Icarus is a decorative Bruce-style menu demo. Use the D-pad to browse, A to open a submenu and B to go back. The menu pages are visual previews. Attribution and the AGPL-3.0 license are included alongside the source.
+Icarus opens to live USB diagnostics for an ESP32 DevKit V1 connected through its CP2102 bridge. The D-pad navigates to device information, access-point inventory, BLE observations, and the diagnostic console. See the [Icarus audit and feature checklist](docs/icarus-usb-audit.md).
+
+The [standalone Linux port notes](docs/standalone-linux.md) track the work required for a flashable SourAppleOS image with its own boot and userspace.
 
 The Balatro overlay includes the Quick controls and Game tabs, opened with two Home presses. The Mods screen stages changes and shows Restart Balatro when the selection changes. Steamodded and the ARM64 Lovely loader were tested in the actual PortMaster game. Compatibility fixes for the small-screen HUD apply when Balatro starts. The retired Multiplayer add-on is disabled because its Balatro Mod Manager package aborts at startup. The current online mod requires Steam sign-in. [Official Multiplayer installation guide](https://balatromp.com/download)
 
