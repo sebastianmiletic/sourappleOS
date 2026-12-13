@@ -11,7 +11,7 @@ PINK = (255, 100, 194)
 INK = (8, 9, 17)
 TEXT = (255, 225, 244)
 SELECTED = (64, 23, 55)
-FRAME_TIME = .085
+FRAME_TIME = .060
 INTRO_ART = Path(__file__).with_name("icarus-intro")
 
 # Order follows Bruce's MainMenu::begin(); selection is purely decorative.
@@ -52,6 +52,8 @@ CONFIG_PAGES = {
 
 
 class Sharky:
+    frame_interval = .025
+
     def __init__(self, screen):
         self.screen = screen
         self.index = 0
@@ -59,7 +61,7 @@ class Sharky:
         self.config_page = None
         self.intro = sorted(INTRO_ART.glob("*.png"))
         self.intro_frame = None
-        self.intro_started = time.monotonic()
+        self.intro_started = None
         if hasattr(gfx, "open_font"):
             pixel_face = b"/opt/muos/share/font/internal/Micro Knight Plus.ttf"
             for name, size in (("sharky", 27), ("sharky-title", 62), ("sharky-row", 34)):
@@ -106,14 +108,17 @@ class Sharky:
     def draw(self):
         screen = self.screen
         if self.intro:
-            index = int((time.monotonic() - self.intro_started) / FRAME_TIME)
+            now = time.monotonic()
+            if self.intro_started is None:
+                self.intro_started = now
+            index = int(max(0, now - self.intro_started - .10) / FRAME_TIME)
             if index < len(self.intro):
                 path = self.intro[index]
                 if self.intro_frame is not None and self.intro_frame != path:
                     screen.release_image(self.intro_frame)
                 self.intro_frame = path
                 screen.box(0, 0, 640, 480, (0, 0, 0))
-                screen.image(path, 80, 0, 480, 480)
+                screen.image(path, 0, 0, 640, 480)
                 screen.text("ICARUS", 28, 22, 27, PINK, face="sharky")
                 return
             self.intro = []

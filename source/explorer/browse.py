@@ -649,7 +649,7 @@ def main():
                 app.draw()
                 if customization:
                     gfx.present(screen.renderer)
-                    next_frame = time.monotonic() + .055
+                    next_frame = time.monotonic() + getattr(app, "frame_interval", .055)
                 elif app.feedback and time.monotonic() >= app.feedback_until:
                     app.feedback = ""
                 dirty = False

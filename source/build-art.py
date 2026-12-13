@@ -330,37 +330,46 @@ def build_icarus_intro(directory):
     glyphs = ".:-=+*#%@"
     font = ImageFont.load_default(size=8)
 
-    def wing_source(x, y, phase):
-        # Two local envelopes let the long feathers move while the body stays anchored.
+    def wing_source(x, y, left_load, right_load):
+        # Air resistance lifts the trailing feathers increasingly as Icarus falls.
         left = max(0, 1 - ((x - 101) / 101) ** 2 - ((y - 121) / 198) ** 2) ** 2
         right = max(0, 1 - ((x - 411) / 88) ** 2 - ((y - 170) / 181) ** 2) ** 2
-        return x + phase * (29 * left - 25 * right), y + phase * (18 * left + 21 * right)
+        left *= left_load
+        right *= right_load
+        return x - 18 * left + 15 * right, y + 42 * left + 36 * right
 
-    for index in range(17):
-        phase = math.sin(index * math.tau / 16)
-        if index in (0, 16):
-            drawing.save(directory / f"{index:02}.png", optimize=True)
-            continue
-        mesh = []
-        for y in range(0, height, 16):
-            for x in range(0, width, 16):
-                box = (x, y, x + 16, y + 16)
-                corners = ((x, y), (x, y + 16), (x + 16, y + 16), (x + 16, y))
-                mesh.append((box, tuple(n for a, b in corners for n in wing_source(a, b, phase))))
-        frame = drawing.transform(drawing.size, Image.Transform.MESH, mesh, Image.Resampling.BICUBIC)
-        # Keep the source's fine strokes and add a small ASCII texture over the figure.
-        grid = frame.resize((width // 5, height // 8), Image.Resampling.BOX)
-        texture = Image.new("L", frame.size)
-        ink = ImageDraw.Draw(texture)
-        for y in range(grid.height):
-            for x in range(grid.width):
-                level = grid.getpixel((x, y))
-                if level >= 20:
-                    glyph = glyphs[min(len(glyphs) - 1, level // 17)]
-                    ink.text((x * 5 + 2, y * 8 + 4), glyph, font=font, fill=min(255, level * 3), anchor="mm")
-        Image.blend(frame, ImageChops.lighter(frame, texture), .26 * abs(phase)).save(
-            directory / f"{index:02}.png", optimize=True
-        )
+    for index in range(25):
+        t = index / 24
+        drop = round(54 * t + 486 * t * t)
+        drift = round(-32 * t + 9 * t * t)
+        canvas = Image.new("L", (640, 480))
+        frame = drawing
+        if index:
+            drag = .40 * t + .60 * t * t
+            flutter = .13 * math.sin(5 * math.tau * t) * t
+            left_load, right_load = drag + flutter, .80 * drag - flutter
+            mesh = []
+            for y in range(0, height, 16):
+                for x in range(0, width, 16):
+                    box = (x, y, x + 16, y + 16)
+                    corners = ((x, y), (x, y + 16), (x + 16, y + 16), (x + 16, y))
+                    mesh.append((box, tuple(n for a, b in corners
+                                           for n in wing_source(a, b, left_load, right_load))))
+            frame = drawing.transform(drawing.size, Image.Transform.MESH, mesh, Image.Resampling.BICUBIC)
+            # Preserve the source strokes under a fine ASCII texture.
+            grid = frame.resize((width // 5, height // 8), Image.Resampling.BOX)
+            texture = Image.new("L", frame.size)
+            ink = ImageDraw.Draw(texture)
+            for y in range(grid.height):
+                for x in range(grid.width):
+                    level = grid.getpixel((x, y))
+                    if level >= 20:
+                        glyph = glyphs[min(len(glyphs) - 1, level // 17)]
+                        ink.text((x * 5 + 2, y * 8 + 4), glyph, font=font, fill=min(255, level * 3), anchor="mm")
+            frame = Image.blend(frame, ImageChops.lighter(frame, texture), .24 * t)
+            frame = frame.rotate(-2 * t - 14 * t * t, Image.Resampling.BICUBIC, expand=True)
+        canvas.paste(frame, ((640 - frame.width) // 2 + drift, drop + (height - frame.height) // 2))
+        canvas.save(directory / f"{index:02}.png", optimize=True)
 
 
 build_icarus_intro(explorer / "icarus-intro")
