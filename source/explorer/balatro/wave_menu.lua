@@ -310,42 +310,48 @@ function love.draw()
         for i,row in ipairs({
             {'wifi',telemetry.wifi ~= '' and telemetry.wifi or 'Offline'},
             {'bluetooth',telemetry.bluetooth ~= '' and telemetry.bluetooth or 'Bluetooth'},
-            {'fps',love.timer.getFPS()..' FPS'},
         }) do
-            local y=67+(i-1)*31
-            if i <= 2 and index == i + 4 then fill(18,y-3,338,29,{.18,.21,.29,1},7) end
-            icon(row[1],24,y)
-            text(row[2],60,y+4,16)
+            local y=62+(i-1)*39
+            if index == i + 4 then fill(18,y,340,33,{.18,.21,.29,1},7) end
+            icon(row[1],26,y+5)
+            g.setScissor(57*w/640,y*h/480,269*w/640,33*h/480)
+            text(row[2],57,y+7,16)
+            g.setScissor()
+            text('›',337,y+4,18)
         end
-        rule(165)
+        icon('fps',26,157)
+        text(love.timer.getFPS()..' FPS',57,160,16)
+        rule(208)
         for i,row in ipairs({{'volume',telemetry.volume}, {'brightness',telemetry.brightness}, {'power',nil}}) do
-            local y=175+(i-1)*45
-            if index == i then fill(18,y,338,37,{.18,.21,.29,1},7) end
-            icon(row[1],24,y+7)
-            text(quick[i],60,y+10,16)
+            local y=216+(i-1)*39
+            if index == i then fill(18,y,340,34,{.18,.21,.29,1},7) end
+            icon(row[1],26,y+5)
+            text(quick[i],57,y+8,16)
+            local value=telemetry.power or 'Off'
             if row[2] then
-                bar(188,y+17,row[2],101)
-                text(row[2]..'%',308,y+10,15)
-            else
-                text(telemetry.power or 'Off',308,y+10,15)
+                bar(182,y+13,row[2],102)
+                value=row[2]..'%'
             end
+            if not font[15] then font[15]=g.newFont(15) end
+            text(value,345-font[15]:getWidth(value),y+8,15)
         end
-        rule(312)
-        if index == 4 then fill(18,325,338,86,{.18,.21,.29,1},7) end
-        fill(24,334,49,49,{.21,.23,.31,1},7)
-        icon('music',37,347)
+        rule(336)
+        if index == 4 then fill(18,344,340,81,{.18,.21,.29,1},8) end
+        fill(24,350,34,34,{.21,.23,.31,1},7)
+        icon('music',29,355)
         local track = telemetry.track ~= '' and telemetry.track or 'No tracks'
-        g.setScissor(82 * w / 640, 335 * h / 480, 150 * w / 640, 29 * h / 480)
-        text(track,82,341,16)
+        g.setScissor(66*w/640,350*h/480,151*w/640,31*h/480)
+        text(track,66,355,16)
         g.setScissor()
-        if index == 4 then fill(240+(musicFocus-1)*37,332,34,34,{.40,.44,.56,1},7) end
-        icon('previous',245,337)
-        icon(telemetry.playing and 'pause' or 'play',282,337)
-        icon('next',319,337)
+        if index == 4 then fill(224+(musicFocus-1)*41,349,32,32,{.40,.44,.56,1},7) end
+        icon('previous',228,353)
+        icon(telemetry.playing and 'pause' or 'play',269,353)
+        icon('next',310,353)
         local elapsed, duration = telemetry.elapsed or 0, telemetry.duration or 0
-        bar(82,377,duration > 0 and elapsed * 100 / duration or 0,252)
-        text(trackTime(elapsed),82,391,13)
-        text(trackTime(duration),306,391,13)
+        bar(66,392,duration > 0 and elapsed * 100 / duration or 0,276)
+        text(trackTime(elapsed),66,403,13)
+        local finish=trackTime(duration)
+        text(finish,342-font[13]:getWidth(finish),403,13)
     else
         local title=({pause='Balatro',mods='Installed mods',catalogue='Mod catalogue'})[tab]
         text(title,22,69,23)

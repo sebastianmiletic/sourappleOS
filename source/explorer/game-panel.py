@@ -123,11 +123,12 @@ def draw_quick(screen, selection, cpu, music_focus):
     for i, (symbol, file, fallback) in enumerate((
         ("wifi", "wifi", "Offline"), ("bluetooth", "bluetooth", "Bluetooth"),
     )):
-        y = 66 + i * 29
+        y = 62 + i * 39
         if selection == i + 4:
-            rounded(screen, 18, y - 4, 340, 28, 6, FOCUS)
-        icon(screen, symbol, 23, y)
-        screen.text(gfx.read(f"/run/sourapple-quick/{file}") or fallback, 57, y + 2, 17, max_width=292)
+            rounded(screen, 18, y, 340, 33, 7, FOCUS)
+        icon(screen, symbol, 26, y + 5)
+        screen.text(gfx.read(f"/run/sourapple-quick/{file}") or fallback, 57, y + 5, 17, max_width=269)
+        screen.text("›", 337, y + 4, 18, SLATE)
     ram, total = gfx.memory()
     gpu = number("/sys/class/devfreq/gpu/load")
     temp = gfx.temperatures()
@@ -136,12 +137,12 @@ def draw_quick(screen, selection, cpu, music_focus):
         ("gpu", "GPU", gpu, temp.get("gpu_thermal_zone", "")),
         ("ram", "RAM", ram * 100 // max(1, total), ""),
     )):
-        y = 131 + i * 28
-        icon(screen, symbol, 23, y)
-        screen.text(label, 57, y + 2, 15)
-        screen.text(f"{amount:.0f}%   {heat}".strip(), 205, y + 2, 15, align="right")
-        bar(screen, 220, y + 9, 125, amount)
-    screen.draw_line(20, 221, 354, 221, EDGE)
+        x = 23 + i * 112
+        icon(screen, symbol, x, 147, 19)
+        screen.text(label, x + 24, 145, 16)
+        screen.text(f"{amount:.0f}% · {heat}" if heat else f"{amount:.0f}%", x, 170, 15, max_width=101)
+        bar(screen, x, 194, 96, amount)
+    screen.draw_line(20, 208, 354, 208, EDGE)
     volume = number("/opt/muos/config/settings/general/volume")
     brightness = number("/opt/muos/config/settings/general/brightness")
     maximum = number("/opt/muos/device/config/screen/bright")
@@ -150,35 +151,35 @@ def draw_quick(screen, selection, cpu, music_focus):
         ("volume", "Volume", volume), ("brightness", "Brightness", brightness * 100 // max(1, maximum)),
         ("power", "Low power", None),
     )):
-        y = 229 + i * 32
+        y = 216 + i * 39
         if i == selection:
-            rounded(screen, 18, y, 340, 29, 6, FOCUS)
-        icon(screen, symbol, 23, y + 3)
-        screen.text(label, 57, y + 6, 15)
+            rounded(screen, 18, y, 340, 34, 7, FOCUS)
+        icon(screen, symbol, 26, y + 6)
+        screen.text(label, 57, y + 7, 15)
         screen.text(f"{amount}%" if amount is not None else ("On" if low else "Off"),
-                    344, y + 6, 15, align="right")
+                    345, y + 7, 15, align="right")
         if amount is not None:
-            bar(screen, 191, y + 13, 105, amount)
-    screen.draw_line(20, 331, 354, 331, EDGE)
+            bar(screen, 182, y + 14, 102, amount)
+    screen.draw_line(20, 336, 354, 336, EDGE)
     if selection == 3:
-        rounded(screen, 18, 340, 340, 82, 8, FOCUS)
-    rounded(screen, 23, 350, 48, 48, 8, EDGE)
-    icon(screen, "music", 34, 360, 26)
+        rounded(screen, 18, 344, 340, 81, 8, FOCUS)
+    rounded(screen, 24, 350, 34, 34, 7, EDGE)
+    icon(screen, "music", 30, 356, 22)
     lines = gfx.read("/run/waveos-now-playing", "No tracks").splitlines()
     track = lines[0] if lines else "No tracks"
     try:
         elapsed, duration, playing = map(int, lines[1].split())
     except (IndexError, ValueError):
         elapsed = duration = playing = 0
-    screen.text(track, 83, 351, 17, max_width=151)
+    screen.text(track, 66, 354, 17, max_width=151)
     for index, symbol in enumerate(("previous", "pause" if playing else "play", "next")):
-        x = 244 + index * 37
+        x = 224 + index * 41
         if selection == 3 and index == music_focus:
-            rounded(screen, x - 5, 344, 35, 35, 8, (103, 113, 143))
-        icon(screen, symbol, x, 349, 25)
-    bar(screen, 83, 392, 260, elapsed * 100 / duration if duration > 0 else 0)
-    screen.text(f"{elapsed // 60}:{elapsed % 60:02}", 83, 403, 13)
-    screen.text(f"{duration // 60}:{duration % 60:02}", 345, 403, 13, align="right")
+            rounded(screen, x, 349, 32, 32, 7, (103, 113, 143))
+        icon(screen, symbol, x + 5, 354, 22)
+    bar(screen, 66, 392, 276, elapsed * 100 / duration if duration > 0 else 0)
+    screen.text(f"{elapsed // 60}:{elapsed % 60:02}", 66, 401, 13)
+    screen.text(f"{duration // 60}:{duration % 60:02}", 342, 401, 13, align="right")
 
 
 def draw_panel(screen, tab, selection, cpu, label, options=(), game_selection=0, metadata=None, music_focus=1, picker=None):
@@ -211,6 +212,8 @@ def draw_panel(screen, tab, selection, cpu, label, options=(), game_selection=0,
     if tab == 0 and selection == 3:
         hint = "Left / Right Choose    A Select    B Back"
     screen.text(hint, 22, 449, 15)
+    if picker:
+        picker.draw(screen)
 
 def number(path):
     value = gfx.read(path)

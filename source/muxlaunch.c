@@ -357,10 +357,14 @@ static void status_refresh(lv_timer_t *timer __attribute__((unused))) {
     quick_value_set(0, online ? wifi : "Offline", online ? 0xa5d4c1 : 0x959bad);
     quick_value_set(1, bt[0] ? bt : "Bluetooth", 0xa8b6dd);
     quick_numeric(2, battery, "%", battery <= 20 ? 0xff9a9f : silver);
-    if (temp >= 0) snprintf(state, sizeof(state), "%ld °C", temp);
+    if (cpu >= 0 && temp >= 0) snprintf(state, sizeof(state), "%ld%% · %ld°", cpu, temp);
+    else if (cpu >= 0) snprintf(state, sizeof(state), "%ld%%", cpu);
+    else if (temp >= 0) snprintf(state, sizeof(state), "%ld°", temp);
     else snprintf(state, sizeof(state), "—");
     quick_value_set(3, state, temp >= 75 ? 0xff9a9f : silver);
-    if (gpu_temp >= 0) snprintf(gpu, sizeof(gpu), "%ld °C", gpu_temp);
+    if (gpu_load >= 0 && gpu_load <= 100 && gpu_temp >= 0) {
+        snprintf(gpu, sizeof(gpu), "%ld%% · %ld°", gpu_load, gpu_temp);
+    } else if (gpu_temp >= 0) snprintf(gpu, sizeof(gpu), "%ld°", gpu_temp);
     else if (gpu_hz > 0) snprintf(gpu, sizeof(gpu), "%ld MHz", gpu_hz / 1000000);
     quick_value_set(4, gpu, gpu_temp >= 75 ? 0xff9a9f : silver);
     status_memory(ram, sizeof(ram));
@@ -588,8 +592,9 @@ static void quick_picker_select(void) {
 }
 
 static void status_open(void) {
-    static const char *const icons[] = {"wifi", "bluetooth", "battery", "cpu", "gpu", "ram", "fps"};
-    static const int rows[] = {66, 95, 0, 131, 159, 187};
+    static const char *const radios[] = {"wifi", "bluetooth"};
+    static const char *const stats[] = {"CPU", "GPU", "RAM"};
+    static const char *const stats_icons[] = {"cpu", "gpu", "ram"};
     static const char *const settings[] = {"Volume", "Brightness", "Low power"};
     static const char *const icons_settings[] = {"volume", "brightness", "power"};
     static const int setting_values[] = {9, 10, 8};
@@ -610,50 +615,58 @@ static void status_open(void) {
     quick_battery = quick_label(status_panel, 310, 18, "");
     quick_rule(status_panel, 54);
     quick_rule(status_panel, 433);
-    quick_action_cards[4] = quick_box(quick_page, 18, 61, 340, 29);
-    quick_focus_style(quick_action_cards[4]);
-    quick_action_cards[5] = quick_box(quick_page, 18, 91, 340, 29);
-    quick_focus_style(quick_action_cards[5]);
     quick_hint = quick_label(status_panel, 20, 447, "D-pad Adjust    A Select    B Back");
-    for (int i = 0; i < 6; ++i) {
-        if (i == 2) continue;
-        quick_icon(quick_page, 22, rows[i], icons[i], 192);
-        if (i >= 3 && i <= 5) quick_label(quick_page, 55, rows[i] + 3, i == 3 ? "CPU" : i == 4 ? "GPU" : "RAM");
-        quick_value[i] = quick_label(quick_page, i >= 3 && i <= 5 ? 107 : 55, rows[i] + 3, i == 1 ? "" : "—");
-        if (i > 1) quick_gauges[i] = quick_bar(quick_page, 181, rows[i] + 11, 170);
-        else {
-            lv_obj_set_width(quick_value[i], 290);
-            lv_label_set_long_mode(quick_value[i], LV_LABEL_LONG_DOT);
-        }
-    }
-    quick_rule(quick_page, 221);
-    for (int i = 0; i < 3; ++i) {
-        lv_obj_t *row = quick_action_cards[i] = quick_box(quick_page, 18, 229 + i * 32, 340, 29);
+    for (int i = 0; i < 2; ++i) {
+        lv_obj_t *row = quick_action_cards[i + 4] = quick_box(quick_page, 18, 62 + i * 39, 340, 33);
         quick_focus_style(row);
-        quick_icon(row, 7, 3, icons_settings[i], 168);
-        quick_label(row, 39, 4, settings[i]);
-        quick_value[setting_values[i]] = quick_label(row, 286, 4, "—");
-        if (i < 2) quick_sliders[i] = quick_bar(row, 162, 10, 105);
+        quick_icon(row, 8, 5, radios[i], 184);
+        quick_value[i] = quick_label(row, 39, 0, "—");
+        lv_obj_set_width(quick_value[i], 274);
+        lv_label_set_long_mode(quick_value[i], LV_LABEL_LONG_DOT);
+        lv_obj_align(quick_value[i], LV_ALIGN_LEFT_MID, 39, 0);
+        quick_label(row, 319, 4, "›");
     }
-    quick_rule(quick_page, 331);
-    lv_obj_t *music_row = quick_action_cards[3] = quick_box(quick_page, 18, 340, 340, 82);
+    for (int i = 0; i < 3; ++i) {
+        const int x = 22 + i * 112;
+        quick_icon(quick_page, x + 1, 148, stats_icons[i], 148);
+        quick_label(quick_page, x + 25, 145, stats[i]);
+        quick_value[i + 3] = quick_label(quick_page, x + 2, 170, "—");
+        quick_gauges[i + 3] = quick_bar(quick_page, x + 2, 194, 96);
+    }
+    quick_rule(quick_page, 208);
+    for (int i = 0; i < 3; ++i) {
+        lv_obj_t *row = quick_action_cards[i] = quick_box(quick_page, 18, 216 + i * 39, 340, 34);
+        quick_focus_style(row);
+        quick_icon(row, 8, 6, icons_settings[i], 176);
+        lv_obj_align(quick_label(row, 0, 0, settings[i]), LV_ALIGN_LEFT_MID, 39, 0);
+        quick_value[setting_values[i]] = quick_label(row, 0, 0, "—");
+        lv_obj_align(quick_value[setting_values[i]], LV_ALIGN_RIGHT_MID, -13, 0);
+        lv_obj_set_width(quick_value[setting_values[i]], 60);
+        lv_obj_set_style_text_align(quick_value[setting_values[i]], LV_TEXT_ALIGN_RIGHT, 0);
+        if (i < 2) quick_sliders[i] = quick_bar(row, 164, 13, 102);
+    }
+    quick_rule(quick_page, 336);
+    lv_obj_t *music_row = quick_action_cards[3] = quick_box(quick_page, 18, 344, 340, 81);
     quick_focus_style(music_row);
-    quick_icon(music_row, 12, 12, "music", 256);
-    quick_track = quick_label(music_row, 52, 7, "No tracks");
-    lv_obj_set_width(quick_track, 155);
+    quick_icon(music_row, 10, 12, "music", 208);
+    quick_track = quick_label(music_row, 48, 12, "No tracks");
+    lv_obj_set_width(quick_track, 153);
     lv_label_set_long_mode(quick_track, LV_LABEL_LONG_DOT);
     for (int i = 0; i < 3; ++i) {
-        quick_music_buttons[i] = quick_box(music_row, 207 + i * 40, 2, 33, 33);
+        quick_music_buttons[i] = quick_box(music_row, 206 + i * 41, 5, 32, 32);
         lv_obj_set_style_radius(quick_music_buttons[i], 7, 0);
         lv_obj_set_style_bg_color(quick_music_buttons[i], lv_color_hex(0x67718f), 0);
     }
-    quick_icon(music_row, 211, 6, "previous", 170);
-    quick_play = quick_icon(music_row, 251, 6, "play", 170);
-    quick_pause = quick_icon(music_row, 251, 6, "pause", 170);
-    quick_icon(music_row, 291, 6, "next", 170);
-    quick_progress = quick_bar(music_row, 65, 52, 260);
-    quick_elapsed = quick_label(music_row, 65, 62, "0:00");
-    quick_duration = quick_label(music_row, 283, 62, "0:00");
+    quick_icon(quick_music_buttons[0], 5, 5, "previous", 176);
+    quick_play = quick_icon(quick_music_buttons[1], 5, 5, "play", 176);
+    quick_pause = quick_icon(quick_music_buttons[1], 5, 5, "pause", 176);
+    quick_icon(quick_music_buttons[2], 5, 5, "next", 176);
+    quick_progress = quick_bar(music_row, 48, 48, 276);
+    quick_elapsed = quick_label(music_row, 48, 56, "0:00");
+    quick_duration = quick_label(music_row, 0, 0, "0:00");
+    lv_obj_set_width(quick_duration, 70);
+    lv_obj_set_style_text_align(quick_duration, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_align(quick_duration, LV_ALIGN_TOP_RIGHT, -16, 56);
     quick_selection = 0;
     quick_music_focus = 1;
     quick_select(0);

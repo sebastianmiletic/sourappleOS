@@ -400,13 +400,22 @@ def probe_duration(path):
 def start_track(selected, paths, *, title=None, preview=False, position=0, paused=False):
     duration = 0 if preview else probe_duration(selected)
     endpoint = str(Path(tempfile.mkdtemp(prefix="sourapple-mpv-", dir=STATE.parent)) / "control")
+    environment = playback_environment()
+    audio_options = []
+    try:
+        sink = subprocess.run(["/usr/bin/wpctl", "inspect", "@DEFAULT_AUDIO_SINK@"],
+                              capture_output=True, text=True, timeout=.5, env=environment)
+        if 'node.name = "bluez_output.' in sink.stdout:
+            audio_options = ["--audio-buffer=0.08", "--alsa-buffer-time=40000"]
+    except (OSError, subprocess.TimeoutExpired):
+        pass
     try:
         proc = subprocess.Popen(
             ["/usr/bin/mpv", "--no-config", "--no-terminal", "--no-video", "--ao=alsa",
-             "--audio-stream-silence=yes", f"--input-ipc-server={endpoint}",
+             *audio_options, "--audio-stream-silence=yes", f"--input-ipc-server={endpoint}",
              f"--start={position:.3f}", f"--pause={'yes' if paused else 'no'}", "--", str(selected)],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            start_new_session=True, env=playback_environment())
+            start_new_session=True, env=environment)
     except OSError:
         Path(endpoint).parent.rmdir()
         raise
