@@ -51,7 +51,7 @@ python3 /mnt/mmc/MUOS/theme/sourapple/explorer/balatro/install-menu.py
 
 ## Update an existing WaveOS card
 
-Build the launcher at the MustardOS revision listed above using `source/build-launcher.sh`. Run `python3 source/stage-sourapple.py STAGING_DIRECTORY` with Pillow installed and archive its contents as `SourAppleOS-update.tar.gz`. Run `./update-handheld.sh root@HANDHELD_IP` from this directory. The staged update backs up each file it replaces and leaves the game library, saves, and Home layout on the card. It migrates the old `mugar` directory to `sourapple` and updates existing launcher paths.
+Build the launcher using `source/build-launcher.sh FRONTEND_CHECKOUT` at the MustardOS revision listed above. Build the patched terminal with `source/build-terminal.sh FRONTEND_CHECKOUT ARM64_LIB_DIRECTORY` using the matching MustardOS and SDL shared libraries. Run `python3 source/stage-sourapple.py STAGING_DIRECTORY` with Pillow installed and archive its contents as `SourAppleOS-update.tar.gz`. Run `./update-handheld.sh root@HANDHELD_IP` from this directory. The staged update backs up each file it replaces and leaves the game library, saves, and Home layout on the card. It migrates the old `mugar` directory to `sourapple` and updates existing launcher paths.
 
 ## Current build notes
 
