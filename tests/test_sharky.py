@@ -5,7 +5,8 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source/explorer"))
 import sharky
-from icarus_usb import machine_info, parse_observation
+from icarus_usb import cached_access_points, machine_info, parse_observation
+from threading import Event
 
 
 class IcarusTests(unittest.TestCase):
@@ -48,3 +49,12 @@ class IcarusTests(unittest.TestCase):
         self.assertEqual(machine_info(reply, b"1234")["protocol"], 1)
         self.assertIsNone(machine_info(reply, b"4321"))
         self.assertIsNone(machine_info(reply.replace(b"success", b"error"), b"1234"))
+
+    def test_firmware_cache_response_is_labeled_separately_from_live_beacons(self):
+        send = Mock()
+        read = Mock(return_value=b"#list -a\r\n[0][CH:6] Lab Wi-Fi -52 (selected)\r\n"
+                                 b"[1][CH:0] Invalid -59\r\n> ")
+        rows = cached_access_points(send, read, Event())
+        send.assert_called_once_with(b"list -a\n")
+        self.assertEqual([(row.name, row.channel, row.rssi, row.address) for row in rows],
+                         [("Lab Wi-Fi", 6, -52, "")])

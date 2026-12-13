@@ -647,7 +647,7 @@ def main():
                         key = keys.get(gfx.I.from_buffer(event, 20).value)
                     if key == "home" and code == 0x651 and (home_input.fd is not None or os.environ.get("SOURAPPLE_PANEL_OWNER")):
                         continue
-                    if key in ("prev_tab", "next_tab") and mode != "music":
+                    if key in ("prev_tab", "next_tab") and mode not in ("music", "customize"):
                         continue
                     if key:
                         running = app.handle(key)

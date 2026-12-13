@@ -10,7 +10,7 @@ sourappleOS is the Mugar-based theme and launcher for the RG35XX Pro running Mus
 
 <img src="docs/screenshots/music.png" alt="SourApple Music on RG35XX Pro" width="320"> <img src="docs/screenshots/music-search.png" alt="Controller keyboard in SourApple Music" width="320">
 
-<img src="docs/screenshots/icarus-connected.png" alt="Icarus dashboard connected to a CP2102 USB bridge" width="320">
+<img src="docs/screenshots/icarus-connected.png" alt="Icarus dashboard connected to a CP2102 USB bridge" width="320"> <img src="docs/screenshots/wallpaper-gallery.png" alt="JDM collection in the wallpaper gallery" width="320">
 
 ## Restore to a new card
 
@@ -31,7 +31,7 @@ python3 /mnt/mmc/MUOS/theme/sourapple/explorer/balatro/install-menu.py
 
 - Home twice opens Quick controls. L1 and R1 switch tabs. Put music in `MUSIC/` on the SD card. Playback continues in apps and games. Highlight the music row in Quick controls and use A to play or pause and Left or Right to change tracks.
 - While browsing consoles or games, Y opens the Search keyboard immediately or closes Search. Start switches between typing and results.
-- Use the paintbrush to edit Home. A picks up or places a tile and Left or Right moves it. Up selects the left, middle or right header region; A toggles icons there and B closes the multi-select list. Each region can show up to four different items, including live Wi-Fi signal bars. Down reaches Wallpaper, Tile style, Font style and Font size. Choose one of the five Live wallpapers for animated PSP-inspired ribbons. The wallpaper pack includes original Balatro-inspired card palettes, retro grids, pixel-art scenes and regular gradients. Y opens tile visibility. Start saves. To add personal PNG, JPEG or WebP wallpapers, place them in `MUOS/wallpapers` and press X in the wallpaper picker.
+- Use the paintbrush to edit Home. A picks up or places a tile and Left or Right moves it. Up selects a header region. A toggles icons and B closes the list. Each region can show up to four items. Down reaches Wallpaper, Tile style, Font style and Font size. In the wallpaper gallery, L1/R1 switch collections, Y previews full-screen, A applies a selection to the editor, and X imports personal PNG, JPEG or WebP images from `MUOS/wallpapers`. Press Start in the editor to save.
 - In Mustard Terminal, Select toggles the keyboard and Start submits the line. Open Terminal settings from the app tab in Quick controls. In the dedicated Codex session, `/tui` opens the full-screen interface and `/exit` returns to the shell. The handheld kernel lacks the namespace support required by Codex’s standard Linux sandbox. The dedicated launcher uses full filesystem access.
 - Wave Terminal is listed under Applications and includes an OpenSSH client. `wave connect user@host` opens an SSH session. The future VM connection can also use a `wave-vm` alias in `/mnt/mmc/MUOS/development/wave-terminal/ssh.conf`.
 
@@ -60,6 +60,8 @@ The installed app and game launchers share the double-Home panel on the handheld
 In Configuration → Connectivity → Wi-Fi Network, scan and select detnsw to enter a username and password in the native Wi-Fi profile. The bundle uses PEAP/MSCHAPv2 and trusts the NSW Department of Education certificate only for the `detnsw.win` domain. The root-only credential file is kept on the Linux partition.
 
 Game wallpapers use official artwork from [Balatro](https://www.playbalatro.com/press-kit/), [Pokémon Sword and Shield](https://play.nintendo.com/media/wallpapers/pokemon-sword-shield-wallpaper-download/) and [Sonic Frontiers](https://asia.sega.com/SonicFrontiers/en/wallpaper/), and [Star Wars Battlefront II (Classic)](https://store.steampowered.com/app/6060/). Press Select in Explore to switch between consoles and franchises. The franchise view groups games across consoles without moving ROMs.
+
+The gallery includes original animated PSP-style ribbons, a drifting star field, dithered scenes, phosphor terminal designs and generated JDM imagery. Racing wallpapers reuse gameplay previews from Explore for Initial D: Street Stage, Burnout Legends, R4: Ridge Racer Type 4, F1 2009 and Asphalt: Urban GT 2.
 
 The supplied Apple artwork is in `assets/sourapple.jpg`. Home shows the pixel logo and the bootloader uses the matching full-screen artwork. The update uses the cropped logo as the DVD sprite. Double-tap Power to start it. A single Power tap goes through muOS suspend after the 420 ms gesture window. Each wall bounce has a 5% chance to aim the next pass toward a corner.
 

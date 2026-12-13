@@ -32,7 +32,7 @@ Phase 1 verified USB enumeration and userspace access. The ESP32 kept its existi
 
 The attached ESP32 DevKit V1 has an ESP-WROOM-32 module and the CP2102 bridge described above. Its existing firmware replied at 115200 baud and identified itself as Marauder v1.21.1 with the `ESP32 LDDB` firmware target. The target name comes from the flashed build.
 
-Icarus opens directly to a D-pad dashboard inspired by [ESP32 Marauder Desktop](https://github.com/0xsys/ESP32-Marauder-Desktop). The handheld implementation reuses Python, SDL2, and the CP2102 transport. Device, Wi-Fi, Bluetooth, and Console are separate pages. A refreshes device information or starts and stops an eight-second scan. B returns to the dashboard and stops an active scan. X exports results to `MUOS/diagnostics`, with radio addresses excluded from CSV exports. Identification runs once when the bridge is detected and again after re-enumeration.
+Icarus opens directly to a D-pad dashboard inspired by [ESP32 Marauder Desktop](https://github.com/0xsys/ESP32-Marauder-Desktop). The handheld implementation reuses Python, SDL2, and the CP2102 transport. Device, Wi-Fi, Bluetooth, and Console are separate pages. A refreshes device information or starts a 12-second scan. An empty scan retries once after the firmware acknowledges the stop. A stops an active scan and B returns to the dashboard. Each radio retains a separate list for the current connection. X exports results to `MUOS/diagnostics`, with radio addresses excluded from CSV exports. Identification runs once when the bridge is detected and again after re-enumeration.
 
 ## Feature checklist
 
@@ -47,6 +47,8 @@ Icarus opens directly to a D-pad dashboard inspired by [ESP32 Marauder Desktop](
 | Additional bands and external radios | UNSUPPORTED | The fitted ESP-WROOM-32 has a shared 2.4 GHz radio and the specified board has no external radio or GPS module. |
 
 Icarus uses the already flashed firmware and sends only the fixed diagnostic requests. The handheld client is built and tested independently of firmware compilation. [ESP32 radio coexistence documentation](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-guides/coexist.html)
+
+The Wi-Fi view can show the firmware's in-memory access-point list as a fallback. When it does, it labels the rows as cached and leaves the address column empty. The Console shows recent connection and scan activity above the redacted firmware report.
 
 ## Upstream serial framing
 

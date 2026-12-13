@@ -2,7 +2,7 @@
 
 from contextlib import contextmanager
 import ctypes as c
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 from pathlib import Path
 import re
@@ -19,8 +19,9 @@ MAX_REPLY = 4096
 SCAN_COMMANDS = {"wifi": b"sniffbeacon\n", "ble": b"sniffbt\n"}
 MACHINE_PREFIX = b"@MARAUDER:"
 AP = re.compile(r"(-\d+)\s+Ch:\s*(\d+)\s+([\da-f:]+)\s+ESSID:\s*(.*)", re.I)
+CACHED_AP = re.compile(r"\[\d+\]\[CH:(\d+)\] (.*) (-\d+)(?: \(selected\))?")
 BLE = re.compile(r"(-\d+)\s+Device:\s*(.*)")
-SCAN_SECONDS = 8
+SCAN_SECONDS = 12
 
 
 class UsbError(OSError):
@@ -176,9 +177,13 @@ class Observation:
     address: str = ""
 
 
-def parse_observation(mode, line):
+def clean_line(line):
     text = ANSI.sub("", line.decode("utf-8", "replace")).lstrip("> ").strip()
-    text = "".join(ch for ch in text if ch.isprintable())
+    return "".join(ch for ch in text if ch.isprintable())
+
+
+def parse_observation(mode, line):
+    text = clean_line(line)
     matcher = AP if mode == "wifi" else BLE
     record = matcher.fullmatch(text)
     if not record:
@@ -193,6 +198,26 @@ def parse_observation(mode, line):
     return Observation("Unnamed BLE device" if address else (name[:48] or "Unnamed BLE device"), int(rssi), address=address)
 
 
+def cached_access_points(send, read, cancelled):
+    # v1.21.1 only prints new APs on the serial stream. Read its in-memory
+    # AP list when it already knows the beacons heard on a subsequent scan.
+    send(b"list -a\n")
+    reply = bytearray()
+    deadline = time.monotonic() + 1.2
+    while not cancelled.is_set() and time.monotonic() < deadline and len(reply) < MAX_REPLY:
+        reply.extend(read(100))
+        if reply.rstrip().endswith(b">"):
+            break
+    seen = []
+    for line in reply.splitlines():
+        match = CACHED_AP.fullmatch(clean_line(line))
+        if match:
+            channel, name, rssi = match.groups()
+            if 1 <= int(channel) <= 14:
+                seen.append(Observation(name[:48] or "Hidden network", int(rssi), int(channel)))
+    return tuple(sorted(seen, key=lambda item: -item.rssi)[:64])
+
+
 def scan(mode, baud, cancelled, publish):
     seen = {}
     with serial_link(baud) as (send, read):
@@ -200,13 +225,13 @@ def scan(mode, baud, cancelled, publish):
         sent = False
         try:
             if cancelled.is_set():
-                return
+                return False
             send(SCAN_COMMANDS[mode])
             sent = True
             deadline = time.monotonic() + SCAN_SECONDS
             next_update = 0
             while not cancelled.is_set() and time.monotonic() < deadline:
-                parts = (pending + read(120)).split(b"\n")
+                parts = re.split(rb"[\r\n]+", pending + read(120))
                 pending = parts.pop()[-512:]
                 for line in parts:
                     record = parse_observation(mode, line[:512])
@@ -228,7 +253,19 @@ def scan(mode, baud, cancelled, publish):
                         break
                 else:
                     raise UsbError("ESP32 did not acknowledge scan stop")
+        if mode == "wifi" and not seen and not cancelled.is_set():
+            cached = cached_access_points(send, read, cancelled)
+            if cached:
+                publish(cached)
+                return True
     publish(tuple(sorted(seen.values(), key=lambda item: -item.rssi)))
+    return False
+
+
+@dataclass(frozen=True)
+class ScanResult:
+    status: str = ""
+    observations: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -236,9 +273,13 @@ class DiagnosticState:
     status: str = "Looking for the CP2102…"
     fields: tuple = ()
     lines: tuple = ()
-    scan_mode: str = ""
-    scanning: bool = False
-    observations: tuple = ()
+    active_scan: str = ""
+    wifi: ScanResult = ScanResult()
+    ble: ScanResult = ScanResult()
+    activity: tuple = ()
+
+    def result(self, mode):
+        return self.wifi if mode == "wifi" else self.ble
 
 
 class Diagnostics:
@@ -263,7 +304,7 @@ class Diagnostics:
 
     def toggle_scan(self, mode):
         with self.lock:
-            if self.state.scanning or self.pending in SCAN_COMMANDS:
+            if self.state.active_scan or self.pending in SCAN_COMMANDS:
                 if self.pending in SCAN_COMMANDS:
                     self.pending = ""
                 self.cancel_scan.set()
@@ -273,8 +314,9 @@ class Diagnostics:
             if mode not in SCAN_COMMANDS:
                 return
             if dict(self.state.fields).get("SD Card") != "Not Connected":
-                self.state = DiagnosticState("Scan needs an identified ESP32 with no capture card",
-                                             self.state.fields, self.state.lines)
+                self.state = replace(self.state, **{
+                    mode: ScanResult("Scan needs an identified ESP32 with no capture card", self.state.result(mode).observations)
+                })
                 return
             self.cancel_scan.clear()
             self.pending = mode
@@ -285,6 +327,11 @@ class Diagnostics:
             if self.pending in SCAN_COMMANDS:
                 self.pending = ""
             self.cancel_scan.set()
+
+    def update(self, message="", **changes):
+        if message:
+            changes["activity"] = (*self.state.activity, message)[-24:]
+        self.state = replace(self.state, **changes)
 
     def run(self):
         previous = None
@@ -298,34 +345,49 @@ class Diagnostics:
                 self.active = bool(request)
                 baud = self.baud
             if request in SCAN_COMMANDS:
-                fields, lines = self.state.fields, self.state.lines
+                label = "Wi-Fi" if request == "wifi" else "Bluetooth"
 
                 def publish(records):
-                    if not self.state.scanning or self.state.observations != records:
-                        self.state = DiagnosticState("Scanning…", fields, lines, request, True, records)
+                    if self.state.result(request).observations != records:
+                        self.update(**{request: ScanResult("Scanning…", records)})
 
-                publish(())
+                self.update(f"{label} inventory started", active_scan=request,
+                            **{request: ScanResult("Scanning…")})
                 try:
-                    scan(request, baud, self.cancel_scan, publish)
-                    status = "Scan stopped"
+                    cached = scan(request, baud, self.cancel_scan, publish)
+                    if not self.state.result(request).observations and not self.cancel_scan.wait(.35):
+                        self.update(**{request: ScanResult("Scanning again…")})
+                        cached = scan(request, baud, self.cancel_scan, publish)
+                    records = self.state.result(request).observations
+                    status = f"{len(records)} found" if records else "No observations this scan"
+                    if cached:
+                        status = f"{len(records)} in device cache"
+                    if self.cancel_scan.is_set():
+                        status = f"Stopped · {status}"
                 except OSError as error:
                     status = str(error)
-                finally:
-                    with self.lock:
-                        self.active = False
-                self.state = DiagnosticState(status, fields, lines, request, False, self.state.observations)
+                with self.lock:
+                    self.update(f"{label} · {status}", active_scan="",
+                                **{request: replace(self.state.result(request), status=status)})
+                    self.active = False
             elif request:
-                self.state = DiagnosticState("Reading firmware information…")
+                with self.lock:
+                    if ports != previous:
+                        self.update(wifi=ScanResult(), ble=ScanResult())
+                    self.update(status="Reading firmware information…", fields=(), lines=())
                 try:
                     fields, lines = identify(baud, self.stop)
-                    self.state = DiagnosticState("Connected · CP2102", fields, lines)
+                    self.update("USB identification complete", status="Connected · CP2102", fields=fields, lines=lines)
                 except OSError as error:
-                    self.state = DiagnosticState(str(error))
+                    self.update(str(error), status=str(error))
                 finally:
                     with self.lock:
                         self.active = False
             elif ports != previous:
-                self.state = DiagnosticState("ESP32 disconnected" if not ports else "Connect only one CP2102")
+                status = "ESP32 disconnected" if not ports else "Connect only one CP2102"
+                with self.lock:
+                    self.update(status, status=status, fields=(), lines=(),
+                                wifi=ScanResult(), ble=ScanResult())
             previous = ports
             self.wake.wait(.65)
             self.wake.clear()

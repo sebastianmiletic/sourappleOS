@@ -101,6 +101,21 @@ class HomeCustomizeTests(unittest.TestCase):
         self.assertEqual(editor.popup, "Header")
         self.assertIn("✓ Wi-Fi signal", editor.popup_entries()[2])
 
+    def test_wallpaper_filter_preview_cancel_and_apply(self):
+        for name in ("wall-JDM-Tokyo.png", "wall-Live-PSP-Glacier.png"):
+            (self.home / "wallpapers" / name).touch()
+        editor = self.editor()
+        editor.popup = "Wallpaper"
+        editor.handle_popup("next_tab")
+        self.assertEqual(editor.wall_choices(), ["wall-Live-PSP-Glacier.png"])
+        editor.handle_popup("erase")
+        self.assertTrue(editor.full_preview)
+        editor.handle_popup("back")
+        self.assertEqual(editor.wall, "-")
+        editor.handle_popup("next_tab")
+        editor.handle_popup("select")
+        self.assertEqual(editor.wall, "wall-JDM-Tokyo.png")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -6,6 +6,7 @@ import wave as wav
 import struct
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageOps
+from build_wallpapers import build_wallpapers
 
 parser = argparse.ArgumentParser()
 parser.add_argument("output", type=Path)
@@ -220,7 +221,10 @@ for title, colors in {
 
 for wallpaper in sorted((project / "assets/wallpapers").glob("*.jpg")):
     with Image.open(wallpaper) as image:
-        image.convert("RGB").save(walls / f"wall-{wallpaper.stem}.png", optimize=True)
+        fitted = ImageOps.fit(image.convert("RGB"), (640, 480), Image.Resampling.LANCZOS)
+        fitted.save(walls / f"wall-{wallpaper.stem}.png", optimize=True)
+
+build_wallpapers(walls, live, project / "assets")
 
 with Image.open(project / "assets/icarus1.jpg") as photo:
     icarus = ImageOps.exif_transpose(photo).convert("RGB")

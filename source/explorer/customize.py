@@ -32,6 +32,11 @@ FONT_FILES = ("Noto Sans", "Noto Sans", "Departure Mono", "Micro Knight Plus", "
 FONT_SIZE_VALUES = (0, *range(12, 33, 2))
 FONT_SIZES = ("Theme default", *(f"{size} px" for size in FONT_SIZE_VALUES[1:]))
 OPTIONS = ("Wallpaper", "Tile style", "Font style", "Font size")
+WALL_COLLECTIONS = {
+    "Live": {"Live"}, "Stars": {"Stars"}, "Dithered": {"Dither"},
+    "Terminal": {"Terminal"}, "Balatro": {"Balatro"}, "Games": {"Games", "Racing"},
+    "JDM": {"JDM"}, "Photos": {"Photo", "Image"},
+}
 
 
 class Customize:
@@ -42,6 +47,8 @@ class Customize:
         self.grabbed_order = None
         self.popup = None
         self.choice = 0
+        self.collection = 0
+        self.full_preview = False
         self.pins = records()
         self.order = DEFAULT.copy()
         self.header = [group.copy() for group in DEFAULT_HEADER]
@@ -91,7 +98,9 @@ class Customize:
         return self.screen.font_face(path, size)
 
     def animating(self):
-        return self.row == 1 and self.popup is None
+        return ((self.row == 1 and self.popup is None)
+                or (self.full_preview and self.wall_choices()[self.choice].startswith("wall-Live-")
+                    and gfx.read("/opt/muos/config/settings/visual/reduce_motion", "0") != "1"))
 
     def save(self):
         temporary = HOME / "layout.txt.new"
@@ -145,6 +154,24 @@ class Customize:
     def tile_choices(self):
         return [*DEFAULT, *self.pins]
 
+    def collections(self):
+        return ("All", *(name for name, groups in WALL_COLLECTIONS.items()
+                        if any(w.split("-")[1] in groups for w in self.wallpapers if w != "-")))
+
+    def wall_choices(self):
+        collection = self.collections()[self.collection]
+        if collection == "All":
+            return self.wallpapers
+        groups = WALL_COLLECTIONS[collection]
+        return [w for w in self.wallpapers if w != "-" and w.split("-")[1] in groups]
+
+    @staticmethod
+    def wall_name(wall, grouped=False):
+        if wall == "-":
+            return "Theme default"
+        name = Path(wall).stem.removeprefix("wall-")
+        return (name.split("-", 1)[-1] if grouped else name).replace("-", " ")
+
     def popup_entries(self):
         if self.popup == "Header":
             chosen = self.header_values()[self.header_slot]
@@ -152,8 +179,7 @@ class Customize:
         if self.popup == "Tiles":
             return tuple(f"{tile_label(i, self.pins)}     {'Shown' if i in self.order else 'Hidden'}" for i in self.tile_choices())
         if self.popup == OPTIONS[0]:
-            return tuple("Theme default" if w == "-" else Path(w).stem.removeprefix("wall-").replace("-", " · ", 1)
-                         for w in self.wallpapers)
+            return tuple(self.wall_name(wall, self.collection > 0) for wall in self.wall_choices())
         if self.popup == OPTIONS[1]:
             return STYLES
         if self.popup == OPTIONS[2]:
@@ -188,9 +214,21 @@ class Customize:
         self.message = f"Imported {imported} wallpapers" if imported else "Add images to MUOS/wallpapers, then press X"
 
     def handle_popup(self, key):
-        if key == "edit" and self.popup == OPTIONS[0]:
-            self.import_wallpapers()
-            return
+        if self.popup == OPTIONS[0]:
+            if key == "edit":
+                self.import_wallpapers()
+                self.choice = min(self.choice, len(self.wall_choices()) - 1)
+                return
+            if key in ("prev_tab", "next_tab"):
+                self.collection = (self.collection + (-1 if key == "prev_tab" else 1)) % len(self.collections())
+                self.choice = 0
+                return
+            if key == "erase":
+                self.full_preview = not self.full_preview
+                return
+            if key == "back" and self.full_preview:
+                self.full_preview = False
+                return
         entries = self.popup_entries()
         if key in ("up", "down", "left", "right"):
             step = {"left": -1, "right": 1, "up": -3, "down": 3}[key] if self.popup == OPTIONS[0] else (
@@ -212,7 +250,8 @@ class Customize:
             self.tile = min(self.tile, len(self.order) - 1)
             return
         elif self.popup == OPTIONS[0]:
-            self.wall = self.wallpapers[self.choice]
+            self.wall = self.wall_choices()[self.choice]
+            self.full_preview = False
         elif self.popup == OPTIONS[1]:
             self.style = self.choice
         elif self.popup == OPTIONS[2]:
@@ -264,6 +303,7 @@ class Customize:
                 self.popup, self.choice = "Header", 0
             elif self.row == 2:
                 self.popup = OPTIONS[self.option]
+                self.collection = 0
                 self.choice = (self.wallpapers.index(self.wall), self.style, self.font, FONT_SIZE_VALUES.index(self.font_size))[self.option]
             else:
                 self.grabbed_order = self.order.copy() if self.grabbed_order is None else None
@@ -271,13 +311,21 @@ class Customize:
 
     def draw(self):
         screen = self.screen
-        wallpaper = self.wallpapers[self.choice] if self.popup == OPTIONS[0] else self.wall
+        wallpaper = self.wall_choices()[self.choice] if self.popup == OPTIONS[0] else self.wall
         tint = tuple(bytes.fromhex(self.color))
         screen.box(0, 0, 640, 480, tint)
         if wallpaper != "-":
             screen.image(HOME / "wallpapers" / wallpaper, 0, 0, 640, 480)
             if wallpaper.startswith("wall-Live-"):
-                screen.image(HOME / "live" / wallpaper.removeprefix("wall-Live-"), -64, 160, 768, 126)
+                shift = 0
+                if self.full_preview and gfx.read("/opt/muos/config/settings/visual/reduce_motion", "0") != "1":
+                    shift = round(48 * math.sin(time.monotonic() * .46))
+                screen.image(HOME / "live" / wallpaper.removeprefix("wall-Live-"), -64 + shift, 160, 768, 126)
+        if self.full_preview:
+            screen.rounded(18, 420, 604, 44, 10, (20, 24, 36))
+            screen.text(self.wall_name(wallpaper, self.collection > 0), 31, 431, 17, max_width=350)
+            screen.text("A Choose   B Gallery", 606, 433, 15, align="right")
+            return
         for region, values in enumerate(self.header_values()):
             left = (14, 228, 443)[region]
             if self.row == 0 and region == self.header_slot:
@@ -344,15 +392,24 @@ class Customize:
             start = (self.choice // 6) * 6
             screen.rounded(15, 53, 610, 374, 14, (20, 24, 36))
             screen.text("Wallpaper", 31, 66, 23)
+            screen.text(f"L1  ‹   {self.collections()[self.collection]}   ›  R1", 606, 73, 16,
+                        (194, 205, 228), align="right")
+            choices = self.wall_choices()
             for i in range(start, min(start + 6, len(entries))):
                 row, col = divmod(i - start, 3)
                 x, y = 31 + col * 195, 106 + row * 139
                 chosen = i == self.choice
                 screen.rounded(x, y, 187, 128, 9, (86, 104, 145) if chosen else (34, 40, 55))
-                if self.wallpapers[i] != "-":
-                    screen.image(HOME / "wallpapers" / self.wallpapers[i], x + 4, y + 4, 179, 98)
+                wall = choices[i]
+                if wall != "-":
+                    screen.image(HOME / "wallpapers" / wall, x + 4, y + 4, 179, 98)
+                    if wall.startswith("wall-Live-"):
+                        screen.image(HOME / "live" / wall.removeprefix("wall-Live-"), x + 5, y + 36, 177, 27)
+                if wall == self.wall:
+                    screen.rounded(x + 115, y + 8, 62, 20, 5, (20, 24, 36))
+                    screen.text("Applied", x + 121, y + 9, 12)
                 screen.text(entries[i], x + 8, y + 105, 15, max_width=172)
-            screen.text(self.message or f"{self.choice+1}/{len(entries)}     A Choose     X Import     B Back", 31, 390, 15)
+            screen.text(self.message or f"{self.choice+1}/{len(entries)}    A Choose    Y Preview    X Import    B Back", 31, 390, 15)
             return
         visible = min(len(entries), 10)
         start = min(max(0, self.choice - 4), len(entries) - visible)

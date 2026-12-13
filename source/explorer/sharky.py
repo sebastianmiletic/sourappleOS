@@ -59,11 +59,11 @@ class Sharky:
                 self.page = self.selection
                 self.scroll = 0
         elif key in ("up", "down"):
-            count = len(state.observations) if mode and state.scan_mode == mode else len(state.lines)
+            count = len(state.result(mode).observations) if mode else len(state.lines + state.activity)
             self.scroll = max(0, min(max(0, count - 7), self.scroll + (1 if key == "down" else -1)))
         elif key == "select":
             if mode:
-                if not state.scanning:
+                if not state.active_scan:
                     self.scroll = 0
                 self.diagnostics.toggle_scan(mode)
             else:
@@ -77,18 +77,18 @@ class Sharky:
 
     def export(self, mode, state):
         try:
-            if mode and state.scan_mode == mode and state.observations:
+            if mode and state.result(mode).observations:
                 report = io.StringIO()
                 entries = csv.writer(report)
                 entries.writerow(("Name", "Signal (dBm)", "Channel"))
-                for row in state.observations:
+                for row in state.result(mode).observations:
                     name = "'" + row.name if row.name.startswith(("=", "+", "-", "@")) else row.name
                     entries.writerow((name, row.rssi, row.channel))
                 path = REPORT_DIR / f"icarus-{mode}.csv"
                 atomic(path, report.getvalue())
             elif not mode and state.fields:
                 path = REPORT_DIR / "icarus-device.txt"
-                atomic(path, "\n".join(state.lines) + "\n")
+                atomic(path, "\n".join(state.lines + state.activity) + "\n")
             else:
                 self.notice = "No results to export"
                 return
@@ -107,7 +107,8 @@ class Sharky:
         d.draw_line(22, 49, 618, 49, BORDER)
         d.rounded(22, 61, 596, 47, 10, SURFACE)
         d.box(37, 81, 8, 8, GREEN if state.fields else DIM)
-        d.text(state.status, 56, 73, 18, TEXT, max_width=548)
+        status = state.result(mode).status if mode and state.fields else ""
+        d.text(status or state.status, 56, 73, 18, TEXT, max_width=548)
 
         if self.page is None:
             d.text("ESP32 MARAUDER CONTROLLER", 22, 124, 14, CYAN)
@@ -122,9 +123,9 @@ class Sharky:
                 d.text(note, 88, y + 32, 14, DIM)
                 d.text("›", 590, y + 15, 21, tint)
         elif mode:
-            results = state.observations if state.scan_mode == mode else ()
+            results = state.result(mode).observations
             if not results:
-                d.text("Waiting for observations…" if state.scanning else "Press A to start a scan.", 22, 129, 17, DIM)
+                d.text("Waiting for observations…" if state.active_scan == mode else "Press A to start a scan.", 22, 129, 17, DIM)
             for index, item in enumerate(results[self.scroll:self.scroll + 7]):
                 y = 122 + index * 42
                 d.rounded(22, y, 596, 37, 7, SURFACE)
@@ -142,14 +143,15 @@ class Sharky:
                 d.text(label, 34, y + 3, 16, DIM)
                 d.text(value, 216, y + 1, 18, TEXT, max_width=380)
         else:
-            for index, line in enumerate(state.lines[self.scroll:self.scroll + 7]):
+            lines = (*reversed(state.activity), *state.lines)
+            for index, line in enumerate(lines[self.scroll:self.scroll + 7]):
                 d.text(line, 26, 123 + index * 39, 16, TEXT, max_width=587)
 
         if self.notice:
             d.text(self.notice, 22, 425, 14, CYAN, max_width=596)
         d.draw_line(22, 447, 618, 447, BORDER)
         if mode:
-            action = "Stop" if state.scanning else "Scan"
+            action = "Stop" if state.active_scan else "Scan"
             hint = f"D-pad Scroll    A {action}    B Back    X Export"
         elif self.page is None:
             hint = "D-pad Move    A Open    B Exit"
