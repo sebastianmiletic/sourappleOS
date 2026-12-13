@@ -290,7 +290,8 @@ def draw_panel(screen, tab, selection, cpu, label, options=(), game_selection=0,
         screen.text(f"{title}?", 68, 104, 21)
         if action != "exit":
             screen.text("Unsaved progress will be lost.", 32, 143, 16, SLATE)
-        for index, choice in enumerate(("Cancel", title)):
+        choices = (title, "Cancel") if action == "exit" else ("Cancel", title)
+        for index, choice in enumerate(choices):
             y = 190 + index * 54
             focused = quit_focus == index
             rounded(screen, 31, y, 314, 42, 7, FOCUS if focused else INK)
@@ -440,7 +441,7 @@ def panel(emulator, restore_play, session, route_fd=None, psp_keys=False, audio_
     cpu = 0
     next_sample = 0
     can_close = time.monotonic() + .32
-    home_exits = emulator not in ("muOS menu", "Wi-Fi settings")
+    home_exits = emulator in ("Game", "Nintendo DS", "PPSSPP", "Pickles")
     route = socket.socket(fileno=route_fd) if route_fd is not None else None
     inputs = [controller.fd] + ([route] if route else [])
     last_home = 0
@@ -469,13 +470,14 @@ def panel(emulator, restore_play, session, route_fd=None, psp_keys=False, audio_
                     if value == 0:
                         if mapped == "home" and time.monotonic() > can_close:
                             now = time.monotonic()
-                            if not home_exits or (last_home and now - last_home <= .55):
+                            if last_home and now - last_home <= .55:
                                 running = False
                                 break
                             last_home = now
                             continue
                         if quit_focus is not None and mapped in ("back", "select"):
-                            if mapped == "select" and quit_focus == 1:
+                            chosen_action = options[game_selection][1]
+                            if mapped == "select" and quit_focus == (0 if chosen_action == "exit" else 1):
                                 return options[game_selection][1]
                             quit_focus = None
                             dirty = True
@@ -719,7 +721,7 @@ def monitor(emulator, argv):
                 elif action == "exit-game":
                     group_signal(signal.SIGTERM)
                 elif action == "exit":
-                    child.terminate()
+                    stop_group()
                 elif action in ("quicksave", "quickload", "quit"):
                     pickles_command(action)
             except OSError as error:
@@ -748,7 +750,7 @@ def monitor(emulator, argv):
                         gesture.handle("home")
                 if last_press is not None and time.monotonic() - last_press > .55:
                     last_press = None
-                    if emulator == "muOS menu":
+                    if not game:
                         continue
                     return_home(*inspect_session(child.pid, emulator))
             else:

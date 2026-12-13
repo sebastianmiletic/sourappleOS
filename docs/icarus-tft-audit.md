@@ -8,10 +8,10 @@ The tagged root builder inserts **Recon → WiFi → Bluetooth → GPS → Devic
 
 | Root | Tagged TFT immediate children and relevant submenus | Icarus controls |
 | --- | --- | --- |
-| WiFi | Sniffers, Scanners, Attacks, General. Sniffers includes Beacon Sniff, packet and channel views, and AP/station scanning. Scanners includes ping, ARP and service/IP scans. General manages Wi-Fi lists and saved Wi-Fi information. | Start/stop AP discovery, channel summary, AP list, selectable AP/channel details, export. |
-| Bluetooth | Sniffers and Attacks. Sniffers includes generic BLE, a Bluetooth analyzer and specialized advertisement views. | Start/stop generic BLE discovery, inventory, selectable observations, export. |
+| WiFi | Sniffers, Scanners, Attacks, General. Sniffers includes Beacon Sniff, packet and channel views, and AP/station scanning. Scanners includes ping, ARP and service/IP scans. General manages Wi-Fi lists and saved Wi-Fi information. | Start/stop AP discovery, channel summary, AP list, selectable AP/channel details. |
+| Bluetooth | Sniffers and Attacks. Sniffers includes generic BLE, a Bluetooth analyzer and specialized advertisement views. | Start/stop generic BLE discovery, inventory, selectable observations. |
 | GPS | GPS Data, NMEA Stream, GPS Tracker and GPS POI. The POI submenu includes Mark POI. | Hardware status and requirement details. Live GPS controls are unavailable on LDDB. |
-| Recon | Start WiFi and Start BLE call the native Recon subsystem. The display input loop stops it. | Start/stop sequential AP and BLE inventory, combined results and export, and native Recon status. |
+| Recon | Start WiFi and Start BLE call the native Recon subsystem. The display input loop stops it. | Start/stop sequential AP and BLE inventory, individual scans, combined results, and native Recon status. |
 | Device | Save/Load Files, Brightness, Info, Settings and Geofences. SD availability gates firmware updates, SPIFFS backup/restore and SD File Browser. | Firmware info, read-only settings, protocol, serial baud, storage and TFT capability details. |
 | Console | No corresponding TFT root entry. | Bounded serial command picker, response log and export. |
 | Help | No corresponding TFT root entry. The CLI prints help over serial. | Supported command reference and a filtered live help command. |
@@ -67,4 +67,4 @@ The verified serial-only surfaces are protocol negotiation, printed help, the na
 
 ## Live handheld verification
 
-The Icarus Recon tile exported six Wi-Fi APs and eleven BLE observations, including a temporary named test advertisement. On the handheld, I verified selection and AP details, the GPS hardware status, read-only settings, and the reboot confirmation followed by firmware re-identification. The connected board returned one current-channel row, one native Recon status row, 44 settings output rows and 11 filtered help entries. The test advertisement was stopped afterward.
+During testing of an earlier build, the Icarus Recon tile exported six Wi-Fi APs and eleven BLE observations, including a temporary named test advertisement. On the handheld, I verified selection and AP details, the GPS hardware status, read-only settings, and the reboot confirmation followed by firmware re-identification. The connected board returned one current-channel row, one native Recon status row, 44 settings output rows and 11 filtered help entries. The test advertisement was stopped afterward.

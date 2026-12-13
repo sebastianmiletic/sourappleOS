@@ -21,8 +21,12 @@ def atomic_write(path, contents):
 def main():
     username = sys.stdin.readline(1025).rstrip("\n")
     password = sys.stdin.readline(1025).rstrip("\n")
-    if not username.strip() or not password or not CERT.is_file():
+    identity = username.strip()
+    if not identity or not password or not CERT.is_file():
         return 1
+    if "@" not in identity:
+        identity += "@detnsw"
+    save_only = sys.argv[1:] == ["--save-only"]
     # wpa_supplicant string fields accept raw bytes in hexadecimal. The private
     # file stays on the Linux partition and is never copied to the public profile.
     fields = {
@@ -30,7 +34,7 @@ def main():
         "scan_ssid": "1",
         "key_mgmt": "WPA-EAP",
         "eap": "PEAP",
-        "identity": username.encode().hex(),
+        "identity": identity.encode().hex(),
         "password": password.encode().hex(),
         "phase2": '"auth=MSCHAPV2"',
         "ca_cert": f'"{CERT}"',
@@ -42,7 +46,9 @@ def main():
     PROFILE.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(CONFIG, stanza)
     try:
-        atomic_write(PROFILE, "[network]\nssid=detnsw\ntype=dhcp\nautoconnect=1\npriority=5\n")
+        atomic_write(PROFILE, "[network]\nssid=detnsw\ntype=dhcp\nautoconnect=0\npriority=5\n")
+        if save_only:
+            return 0
         result = subprocess.run([SERVICE, "connect", "detnsw"], check=False)
         if result.returncode == 0:
             return 0

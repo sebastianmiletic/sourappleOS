@@ -93,7 +93,10 @@ def charging():
 
 def network():
     for path in Path("/sys/class/net").glob("*"):
-        if not (path / "wireless").is_dir() or read(path / "operstate") != "up":
+        if not (path / "wireless").is_dir():
+            continue
+        carrier = read(path / "carrier")
+        if carrier == "0" or (carrier != "1" and read(path / "operstate") != "up"):
             continue
         try:
             status = subprocess.run(
@@ -103,7 +106,7 @@ def network():
             signal = re.search(r"signal:\s*(-?\d+)", status)
             if signal:
                 dbm = int(signal[1])
-                return 3 if dbm >= -65 else 2 if dbm >= -78 else 1
+                return 3 if dbm >= -60 else 2 if dbm >= -75 else 1
         except (OSError, subprocess.TimeoutExpired):
             pass
         return 1

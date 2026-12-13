@@ -2,7 +2,7 @@
 
 # sourappleOS for RG35XX Pro
 
-sourappleOS is the Mugar-based theme and launcher for the RG35XX Pro running MustardOS 2606.0 Andromeda, build `db2a3bd0`. Keep the official image and the sourappleOS overlay together.
+sourappleOS is the Mugar-based theme and launcher for the RG35XX Pro running MustardOS 2606.0 Andromeda, build `db2a3bd0`. The restore process requires the official MustardOS image and then applies the sourappleOS overlay.
 
 ## On the handheld
 
@@ -31,12 +31,14 @@ python3 /mnt/mmc/MUOS/theme/sourapple/explorer/balatro/install-menu.py
 
 - Home twice opens Quick controls. L1 and R1 switch tabs. Put music in `MUSIC/` on the SD card. Playback continues in apps and games. Highlight the music row in Quick controls and use A to play or pause and Left or Right to change tracks.
 - While browsing consoles or games, Y opens the Search keyboard immediately or closes Search. Start switches between typing and results.
-- Use the paintbrush to edit Home. A picks up or places a tile and Left or Right moves it. Up selects a header region. A toggles icons and B closes the list. Each region can show up to four items. Down reaches Wallpaper, Tile style, Font style and Font size. In the wallpaper gallery, L1/R1 switch collections, Y previews full-screen, A applies a selection to the editor, and X imports personal PNG, JPEG or WebP images from `MUOS/wallpapers`. Press Start in the editor to save.
+- Use Left/Right or L1/R1 to browse Home tiles. Press A to open the selected tile. Use the paintbrush to edit Home. A picks up or places a tile and Left or Right moves it. Up selects a header region. A toggles icons and B closes the list. Each region can show up to four items. Down reaches Wallpaper, Tile style, Font style and Font size. In the wallpaper gallery, L1/R1 switch collections, Y previews full-screen, A applies a selection to the editor, and X imports personal PNG, JPEG or WebP images from `MUOS/wallpapers`. Press Start in the editor to save.
 - In Mustard Terminal, Select toggles the keyboard and Start submits the line. Open Terminal settings from the app tab in Quick controls. In the dedicated Codex session, `/tui` opens the full-screen interface and `/exit` returns to the shell. The handheld kernel lacks the namespace support required by Codex’s standard Linux sandbox. The dedicated launcher uses full filesystem access.
 - Wave Terminal is listed under Applications and includes an OpenSSH client. `wave connect user@host` opens an SSH session. The future VM connection can also use a `wave-vm` alias in `/mnt/mmc/MUOS/development/wave-terminal/ssh.conf`.
 
 - On Applications, press X on an app to pin it to Home. In Favourites, press Start on a game. To remove an optional tile, select it in Customize and press X.
 - SourApple Music searches locally saved files, MP3Juices, Openverse and Apple’s music catalog. In Download, press Y to filter results by source. Press A to play a local song, download through MP3Juices or Openverse, or stream an Apple preview. Press X on a local song or catalog entry to add it to a playlist. Files copied to the SD card’s MUSIC folder play offline. Start plays or pauses. L1 and R1 switch tabs.
+- Offline Tools includes a world atlas, WordNet dictionary, calculator, periodic table, stopwatch, timer, world clock and local pages. Put your own saved HTML or text pages in `MUOS/offline-pages`.
+- YouTube opens to a controller-friendly video list. Y opens search, Up/Down moves through results, and A opens a video.
 - Press D-pad Up and X together to save a screenshot. Open Photos to browse captures on the SD card.
 
 ## Sources
@@ -67,7 +69,7 @@ The supplied Apple artwork is in `assets/sourapple.jpg`. Home shows the pixel lo
 
 OpenCloud for muOS 0.1.5 is bundled as a package and launches from its Home tile. Saved account activity uses OpenCloud’s own device sign-in. The restore script uses the device's FFmpeg for streaming. GitHub is the official CLI in a terminal launcher and needs its own sign-in. The YouTube tile opens the mobile site through the existing browser runtime. When that runtime is unavailable, the terminal launcher can search for public streams with yt-dlp.
 
-Icarus opens to USB diagnostics for an ESP32 DevKit V1 connected through its CP2102 bridge. Use Left and Right to browse the tiles, Up and Down to move inside a page, and A to open a tile, action or observation. Recon combines Wi-Fi and BLE discovery and can export both to CSV. In Console, A opens the command picker and A sends the selected command. Y opens Help and X exports the transcript. See the [Icarus hardware tests](docs/icarus-usb-audit.md) and [v1.21.1 TFT mapping](docs/icarus-tft-audit.md).
+Icarus opens to USB diagnostics for an ESP32 DevKit V1 connected through its CP2102 bridge. Use Left/Right or L1/R1 to browse the square tiles, Up/Down to move inside a page, and A to open a tile, action or observation. Recon offers combined and individual Wi-Fi and BLE discovery. Wi-Fi and Bluetooth display observations and selectable details. In Console, A opens the command picker and A sends the selected command. Y opens Help and X exports the transcript. See the [Icarus hardware tests](docs/icarus-usb-audit.md) and [v1.21.1 TFT mapping](docs/icarus-tft-audit.md).
 
 The [standalone Linux port notes](docs/standalone-linux.md) track the work required for a flashable SourAppleOS image with its own boot and userspace.
 
@@ -78,3 +80,5 @@ The ARM64 Lovely library is in `packages/liblovely-waveos-aarch64.so`. After res
 The GTA III package contains the PortMaster wrapper. It needs data from the original PC release of GTA III. The official image, overlay and packages have SHA-256 entries in `SHA256SUMS`.
 
 The verified transfer receipt is in `rom-import-receipt.tsv`. An archive appears there only after its ROM contents pass the handheld checksum check.
+
+The local wallpaper build accepts JPGs in `packages/web-wallpapers` and fitted PNGs in `packages/extra-wallpapers`. The December update includes official [Balatro press art](https://www.playbalatro.com/press-kit/), [Toyota GR Yaris photos by Lee Brimble](https://media.toyota.co.uk/images/gr-yaris-exterior-static-2024-current/) and community photos of the [Lamborghini Countach](https://commons.wikimedia.org/wiki/File:1988_Lamborghini_Countach_25th_Anniversario_(51556).jpg), [Porsche 911 GT3](https://commons.wikimedia.org/wiki/File:2014_Porsche_911_GT3_(57940).jpg) and [Nissan GT-R and Skyline R33 by crash71100](https://commons.wikimedia.org/wiki/File:Nissan_GT-R_%26_Nissan_Skyline_GT-R_R33.jpg). Source pages contain the attribution and reuse terms.

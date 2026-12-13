@@ -35,7 +35,7 @@ OPTIONS = ("Wallpaper", "Tile style", "Font style", "Font size")
 WALL_COLLECTIONS = {
     "Live": {"Live"}, "Stars": {"Stars"}, "Dithered": {"Dither"},
     "Terminal": {"Terminal"}, "Balatro": {"Balatro"}, "Games": {"Games", "Racing"},
-    "JDM": {"JDM"}, "Photos": {"Photo", "Image"},
+    "Cars": {"Cars"}, "JDM": {"JDM"}, "Photos": {"Photo", "Image"},
 }
 
 

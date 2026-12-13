@@ -18,6 +18,7 @@ class IcarusTests(unittest.TestCase):
         self.app = sharky.Sharky(Mock())
 
     def test_wi_fi_action_is_fixed_to_inventory(self):
+        self.app.handle("next_tab")
         self.app.handle("select")
         self.app.handle("select")
         self.usb.toggle_scan.assert_called_once_with("wifi")
@@ -49,10 +50,10 @@ class IcarusTests(unittest.TestCase):
 
     def test_carousel_honors_reduced_motion(self):
         self.app.reduce_motion = True
-        self.app.handle("right")
+        self.app.handle("next_tab")
         self.app.draw_carousel()
         art, x, _, width, _ = self.app.screen.image.call_args.args
-        self.assertEqual(art.name, "icarus-bluetooth.png")
+        self.assertEqual(art.name, "icarus-wifi.png")
         self.assertEqual(x + width / 2, 320)
         self.assertIsNone(self.app.slide_started)
 
@@ -71,13 +72,13 @@ class IcarusTests(unittest.TestCase):
         self.app.page = sharky.WIFI
         observations = tuple(Observation(f"Network {i}", -60, 6, f"address {i}") for i in range(12))
         self.usb.state = DiagnosticState(wifi=ScanResult("12 found", observations))
-        for _ in range(16):
+        for _ in range(15):
             self.app.handle("down")
         self.app.handle("select")
         self.assertEqual(self.app.detail[0], "Network 11")
         self.app.handle("back")
         self.assertIsNone(self.app.detail)
-        self.assertEqual(self.app.cursor, 16)
+        self.assertEqual(self.app.cursor, 15)
     def test_observation_fields_and_optional_address(self):
         ap = parse_observation("wifi", b"> -61 Ch: 6 01:02:03:04:05:06 ESSID: Lab network\r")
         self.assertEqual((ap.name, ap.channel, ap.rssi), ("Lab network", 6, -61))

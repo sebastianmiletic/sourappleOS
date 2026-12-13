@@ -594,13 +594,19 @@ class HomeInput:
 def main():
     screen = gfx.Display()
     mode = sys.argv[1] if len(sys.argv) > 1 else "explore"
-    customization = mode in ("customize", "sharky", "music", "photos")
+    customization = mode in ("customize", "sharky", "music", "photos", "youtube", "offline")
     if mode == "music":
         from music_ui import Music
         app = Music(screen)
     elif mode == "photos":
         from photos import Photos
         app = Photos(screen)
+    elif mode == "youtube":
+        from youtube_ui import YouTube
+        app = YouTube(screen, Path(sys.argv[2]), Path(sys.argv[3]))
+    elif mode == "offline":
+        from offline_tools import OfflineTools
+        app = OfflineTools(screen)
     else:
         app = Sharky(screen) if mode == "sharky" else Customize(screen) if customization else Browser(screen, mode)
     controls = {0: "select", 1: "back", 2: "edit", 3: "erase", 4: "native", 5: "home", 6: "start",
@@ -615,7 +621,7 @@ def main():
         nonlocal running
         running = False
 
-    if mode == "sharky":
+    if mode in ("sharky", "youtube"):
         import signal
         signal.signal(signal.SIGTERM, stop_icarus)
     delay = time.monotonic()
@@ -647,7 +653,7 @@ def main():
                         key = keys.get(gfx.I.from_buffer(event, 20).value)
                     if key == "home" and code == 0x651 and (home_input.fd is not None or os.environ.get("SOURAPPLE_PANEL_OWNER")):
                         continue
-                    if key in ("prev_tab", "next_tab") and mode not in ("music", "customize"):
+                    if key in ("prev_tab", "next_tab") and mode not in ("music", "customize", "sharky"):
                         continue
                     if key:
                         running = app.handle(key)
@@ -668,7 +674,7 @@ def main():
             time.sleep(max(0, delay + .025 - time.monotonic()))
             delay = time.monotonic()
     finally:
-        if mode == "sharky":
+        if mode in ("sharky", "youtube"):
             app.close()
         if home_input.fd is not None:
             os.close(home_input.fd)

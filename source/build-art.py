@@ -276,10 +276,11 @@ for title, colors in {
         draw.line(wave, fill=(*rgb, 26 + band * 3), width=1)
     ribbon.save(live / f"{title}.png", optimize=True)
 
-for wallpaper in sorted((project / "assets/wallpapers").glob("*.jpg")):
-    with Image.open(wallpaper) as image:
-        fitted = ImageOps.fit(image.convert("RGB"), (640, 480), Image.Resampling.LANCZOS)
-        fitted.save(walls / f"wall-{wallpaper.stem}.png", optimize=True)
+for collection in ("assets/wallpapers", "packages/web-wallpapers"):
+    for wallpaper in sorted((project / collection).glob("*.jpg")):
+        with Image.open(wallpaper) as image:
+            fitted = ImageOps.fit(image.convert("RGB"), (640, 480), Image.Resampling.LANCZOS)
+            fitted.save(walls / f"wall-{wallpaper.stem}.png", optimize=True)
 
 build_wallpapers(walls, live, project / "assets")
 
@@ -322,7 +323,13 @@ for name, photo, title, subtitle in (*tile_art, *icarus_cards):
     }.items():
         if name.startswith("icarus-") and suffix not in ("", "-side"):
             continue
-        alpha = Image.open(project / "assets/home-tile-masks" / f"apps{suffix}.png")
+        if name.startswith("icarus-"):
+            size = 184 if suffix else 300
+            alpha = Image.new("L", (size, size))
+            ImageDraw.Draw(alpha).rounded_rectangle((6, 6, size - 7, size - 7), radius=11, fill=255)
+            footer_y = round(size * .68)
+        else:
+            alpha = Image.open(project / "assets/home-tile-masks" / f"apps{suffix}.png")
         left, top, right, bottom = alpha.point(lambda value: 255 if value == 255 else 0).getbbox()
         width = right - left
         art_height = footer_y - top
@@ -363,7 +370,7 @@ for name, photo, title, subtitle in (*tile_art, *icarus_cards):
             colors = ("#131827", "#33446a") if name.startswith("icarus-") else ("#101e2c", "#356273")
             frame = ImageOps.colorize(Image.linear_gradient("L"), *colors).resize((width, art_height))
             if name in app_glyphs:
-                size = round(width * .62)
+                size = round(min(width, art_height) * .72) if name.startswith("icarus-") else round(width * .62)
                 glyph = app_glyphs[name].resize((size, size), Image.Resampling.LANCZOS)
                 frame.paste(glyph, ((width - size) // 2, (art_height - size) // 2), glyph)
             elif name == "pin-app":

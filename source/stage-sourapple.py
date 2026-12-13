@@ -28,6 +28,13 @@ if (source / "sourapple-muxterm").is_file():
 for name in ("browse.py", "customize.py", "display.py", "sharky.py", "icarus_usb.py", "game-panel.py", "game_audio.py", "library.py", "quick-status.sh", "detnsw.py", "home_pins.py", "connectivity.py", "airpods.py", "music_ui.py", "music_store.py", "music_bluetooth.py", "wave-music.py", "wave-controls.sh", "photos.py",
              "BRUCE-UI-LICENSE", "BRUCE-UI-ATTRIBUTION.md", "dolphin-game.sh"):
     files[f"mnt/mmc/MUOS/theme/sourapple/explorer/{name}"] = source / "explorer" / name
+for name in ("controller_text.py", "offline_tools.py", "youtube_ui.py"):
+    files[f"mnt/mmc/MUOS/theme/sourapple/explorer/{name}"] = source / "explorer" / name
+for data in sorted((project / "packages/offline-tools").glob("*")):
+    if data.is_file():
+        files[f"mnt/mmc/MUOS/theme/sourapple/explorer/offline-data/{data.name}"] = data
+for wallpaper in sorted((project / "packages/extra-wallpapers").glob("wall-*.png")):
+    files[f"mnt/mmc/MUOS/theme/sourapple/home-slide/wallpapers/{wallpaper.name}"] = wallpaper
 files["mnt/mmc/MUOS/theme/sourapple/explorer/detnsw-ca.pem"] = project / "assets/detnsw-ca.pem"
 for name in ("wave_menu.lua", "mods.py", "install-menu.py"):
     files[f"mnt/mmc/MUOS/theme/sourapple/explorer/balatro/{name}"] = source / "explorer/balatro" / name
@@ -37,11 +44,16 @@ for target, original in files.items():
     copy2(original, path)
     if target.endswith("/frontend.sh"):
         path.chmod(0o755)
-for name, mode in (("SourApple Music", "music"), ("Photos", "photos")):
+for name, mode in (("SourApple Music", "music"), ("Photos", "photos"), ("Offline Tools", "offline")):
     app = stage / "mnt/mmc/MUOS/application" / name
     app.mkdir(parents=True, exist_ok=True)
     launcher = app / "mux_launch.sh"
-    launcher.write_text(f"#!/bin/sh\nexec /mnt/mmc/MUOS/theme/sourapple/explorer/run.sh {mode}\n")
+    if mode == "offline":
+        launcher.write_text("#!/bin/sh\n# HELP: Maps, dictionary, calculator, elements and time tools.\n"
+                            ". /opt/muos/script/var/display.sh\nSETUP_SDL_ENVIRONMENT\n"
+                            "exec python3 /mnt/mmc/MUOS/theme/sourapple/explorer/browse.py offline\n")
+    else:
+        launcher.write_text(f"#!/bin/sh\nexec /mnt/mmc/MUOS/theme/sourapple/explorer/run.sh {mode}\n")
     launcher.chmod(0o755)
 youtube = stage / "mnt/mmc/MUOS/application/YouTube"
 youtube.mkdir(parents=True, exist_ok=True)

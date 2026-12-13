@@ -1,7 +1,5 @@
 """Icarus handheld interface for ESP32 discovery and read-only radio diagnostics."""
 
-import csv
-import io
 import math
 from pathlib import Path
 from statistics import median
@@ -20,10 +18,10 @@ DIM = (138, 147, 166)
 CYAN = (0, 213, 255)
 GREEN = (53, 224, 123)
 MENU = (
-    ("Wi-Fi", "wifi"),
-    ("Bluetooth", "bluetooth"),
-    ("GPS", "gps"),
     ("Recon", "recon"),
+    ("Wi-Fi", "wifi"),
+    ("GPS", "gps"),
+    ("Bluetooth", "bluetooth"),
     ("Device", "device"),
     ("Console", "console"),
     ("Help", "help"),
@@ -32,7 +30,7 @@ MENU = (
 TILE_ART = Path(__file__).resolve().parent.parent / "home-slide"
 REDUCED_MOTION = Path("/opt/muos/config/settings/visual/reduce_motion")
 SLIDE_SECONDS = .21
-WIFI, BLUETOOTH, GPS, RECON, DEVICE, CONSOLE, HELP, REBOOT = range(len(MENU))
+RECON, WIFI, GPS, BLUETOOTH, DEVICE, CONSOLE, HELP, REBOOT = range(len(MENU))
 COMMAND_NAMES = tuple(COMMANDS)
 RADIOS = {WIFI: "wifi", BLUETOOTH: "ble"}
 REPORT_DIR = Path("/mnt/mmc/MUOS/diagnostics")
@@ -104,7 +102,6 @@ class Sharky:
         self.diagnostics.close()
 
     def handle(self, key):
-        mode = RADIOS.get(self.page)
         state = self.diagnostics.state
         if key == "home" or (key == "back" and self.page is None):
             return False
@@ -130,8 +127,8 @@ class Sharky:
             self.reboot_confirm = False
             self.return_page = None
         elif self.page is None:
-            if key in ("up", "left", "down", "right"):
-                step = 1 if key in ("down", "right") else -1
+            if key in ("up", "left", "down", "right", "prev_tab", "next_tab"):
+                step = 1 if key in ("down", "right", "next_tab") else -1
                 self.move_focus(step)
             elif key == "select":
                 self.page = self.selection
@@ -143,8 +140,8 @@ class Sharky:
                 self.notice = ""
         elif key == "native" and self.page == DEVICE:
             self.diagnostics.refresh(step=1)
-        elif key == "edit":
-            self.export(mode, state)
+        elif key == "edit" and self.page in (CONSOLE, DEVICE):
+            self.export_transcript(state)
         elif self.page not in (CONSOLE, HELP):
             rows = self.menu_rows(state)
             self.cursor = min(self.cursor, len(rows) - 1)
@@ -170,11 +167,8 @@ class Sharky:
             if mode == "wifi":
                 rows.append(("Access points" if self.channels else "Channel analysis", "Observed 2.4 GHz APs", ("channels",)))
                 rows.append(("Current channel", "channel", ("command", "channel")))
-            rows.extend((
-                ("Firmware inventory", "list -a" if mode == "wifi" else "list -b",
-                 ("command", "list -a" if mode == "wifi" else "list -b")),
-                ("Export results", "CSV", ("export",)),
-            ))
+            inventory = "list -a" if mode == "wifi" else "list -b"
+            rows.append(("Firmware inventory", inventory, ("command", inventory)))
             if self.channels and mode == "wifi":
                 rows.extend((f"Channel {channel}", f"{count} observed APs", ("detail", f"Channel {channel}",
                              (("Access points", str(count)), ("Strongest", f"{peak} dBm"), ("Median", f"{average:g} dBm"))))
@@ -183,11 +177,14 @@ class Sharky:
                 rows.extend(self.observation_rows(mode, result.observations))
             return rows
         if self.page == RECON:
-            rows = [
-                ("Stop discovery" if state.active_scan else "Start combined discovery", "Wi-Fi then BLE", ("recon",)),
-                ("Firmware Recon status", "recon status", ("command", "recon status")),
-                ("Export combined results", "CSV", ("export",)),
-            ]
+            rows = [("Stop discovery" if state.active_scan else "Start combined discovery",
+                     "Wi-Fi then BLE", ("recon",))]
+            if not state.active_scan:
+                rows.extend((
+                    ("Wi-Fi discovery", "Start an access point scan", ("scan", "wifi")),
+                    ("BLE discovery", "Start a Bluetooth Low Energy scan", ("scan", "ble")),
+                ))
+            rows.append(("Firmware Recon status", "recon status", ("command", "recon status")))
             rows.extend(self.observation_rows("wifi", state.wifi.observations))
             rows.extend(self.observation_rows("ble", state.ble.observations))
             return rows
@@ -234,8 +231,6 @@ class Sharky:
                 self.diagnostics.stop_scan()
             else:
                 self.notice = self.diagnostics.start_recon()
-        elif kind == "export":
-            self.export(RADIOS.get(self.page), state)
         elif kind == "observation":
             mode, item = args
             readout = state.result(mode)
@@ -310,54 +305,30 @@ class Sharky:
             if abs(offset) >= 1.75:
                 continue
             focus = max(0, 1 - abs(offset))
-            width = round(166 + 102 * focus)
-            height = round(217 + 135 * focus)
+            width = round(184 + 116 * focus)
             art = MENU[slot % len(MENU)][1]
             suffix = "" if abs(offset) <= .5 else "-side"
             d.image(TILE_ART / f"icarus-{art}{suffix}.png",
-                    round(320 + 206 * offset - width / 2), 269 - height // 2, width, height)
+                    round(320 + 223 * offset - width / 2), 269 - width // 2, width, width)
         first_dot = 317 - (len(MENU) - 1) * 17 / 2
         for index in range(len(MENU)):
             d.rounded(round(first_dot + 17 * index), 430, 6, 6, 3, TEXT if index == self.selection else BORDER)
 
-    def export(self, mode, state):
+    def export_transcript(self, state):
+        if self.page == CONSOLE:
+            path = REPORT_DIR / "icarus-console.txt"
+            lines = self.console_lines(state)
+        else:
+            path = REPORT_DIR / "icarus-device.txt"
+            lines = state.lines + state.activity
+        if not lines:
+            self.notice = "No transcript to save"
+            return
         try:
-            if self.page == RECON and (state.wifi.observations or state.ble.observations):
-                report = io.StringIO()
-                entries = csv.writer(report)
-                entries.writerow(("Radio", "Name", "Signal (dBm)", "Channel"))
-                for radio, result in (("Wi-Fi", state.wifi), ("BLE", state.ble)):
-                    for row in result.observations:
-                        name = "'" + row.name if row.name.startswith(("=", "+", "-", "@")) else row.name
-                        entries.writerow((radio, name, row.rssi, row.channel))
-                path = REPORT_DIR / "icarus-recon.csv"
-                atomic(path, report.getvalue())
-            elif mode and state.result(mode).observations:
-                report = io.StringIO()
-                entries = csv.writer(report)
-                if mode == "wifi" and self.channels:
-                    entries.writerow(("Channel", "Observed access points", "Strongest (dBm)", "Median (dBm)"))
-                    entries.writerows(channel_summary(state.wifi.observations))
-                    path = REPORT_DIR / "icarus-channels.csv"
-                else:
-                    entries.writerow(("Name", "Signal (dBm)", "Channel"))
-                    for row in state.result(mode).observations:
-                        name = "'" + row.name if row.name.startswith(("=", "+", "-", "@")) else row.name
-                        entries.writerow((name, row.rssi, row.channel))
-                    path = REPORT_DIR / f"icarus-{mode}.csv"
-                atomic(path, report.getvalue())
-            elif self.page == CONSOLE and self.console_lines(state):
-                path = REPORT_DIR / "icarus-console.txt"
-                atomic(path, "\n".join(self.console_lines(state)) + "\n")
-            elif self.page == DEVICE and state.fields:
-                path = REPORT_DIR / "icarus-device.txt"
-                atomic(path, "\n".join(state.lines + state.activity) + "\n")
-            else:
-                self.notice = "No results to export"
-                return
+            atomic(path, "\n".join(lines) + "\n")
             self.notice = f"Saved to MUOS/diagnostics/{path.name}"
         except OSError:
-            self.notice = "Could not save the report"
+            self.notice = "Could not save the transcript"
 
     def draw(self):
         d = self.screen
@@ -437,7 +408,7 @@ class Sharky:
         if self.detail is not None:
             hint = "B Back"
         elif self.page is None:
-            hint = "Left / Right Browse    A Open    B Exit"
+            hint = "Left / Right or L1 / R1 Browse    A Open    B Exit"
         elif self.page == HELP:
             hint = "D-pad Move    A Open in Console    B Back"
         elif self.page == CONSOLE and self.command_picker:
@@ -446,8 +417,6 @@ class Sharky:
             hint = "D-pad Scroll    A Commands    B Back    X Export    Y Help"
         else:
             hint = "D-pad Move    A Select    B Back"
-            if mode or self.page == RECON:
-                hint += "    X Export"
             if self.page == WIFI:
                 hint += "    Y APs / Channels"
         d.text(hint, 22, 455, 15, DIM)

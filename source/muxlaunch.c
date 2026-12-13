@@ -1116,6 +1116,8 @@ static void home_battery_refresh(lv_timer_t *timer __attribute__((unused))) {
     }
 }
 static int home_wifi_current = -1;
+static pid_t home_wifi_task;
+static unsigned home_wifi_poll;
 static lv_font_t *home_loaded_font;
 static void *home_font_data;
 static const lv_font_t *home_original_font;
@@ -1275,19 +1277,27 @@ static void home_read_layout(void) {
 static void home_wifi_refresh(lv_timer_t *timer __attribute__((unused))) {
     if (!home_wifi_count) return;
     char state[32] = "";
+    char carrier[8] = "";
     int bars = 0;
-    if (status_read("/sys/class/net/wlan0/operstate", state, sizeof(state)) && strcmp(state, "up") == 0) {
-        FILE *file = fopen("/proc/net/wireless", "r");
-        double quality = -1;
-        char line[192];
-        if (file) {
-            while (fgets(line, sizeof(line), file)) {
-                if (!strstr(line, "wlan0:")) continue;
-                if (sscanf(line, " %*[^:] : %*x %lf", &quality) == 1) break;
+    if (home_wifi_task > 0 && waitpid(home_wifi_task, NULL, WNOHANG) != 0) home_wifi_task = 0;
+    status_read("/sys/class/net/wlan0/carrier", carrier, sizeof(carrier));
+    status_read("/sys/class/net/wlan0/operstate", state, sizeof(state));
+    if (!strcmp(carrier, "1") || (!*carrier && !strcmp(state, "up"))) {
+        if (!home_wifi_task && home_wifi_poll++ % 4 == 0) {
+            char script[MAX_BUFFER_SIZE];
+            snprintf(script, sizeof(script), "%s/explorer/quick-status.sh", theme_base);
+            home_wifi_task = fork();
+            if (home_wifi_task == 0) {
+                unsetenv("LD_PRELOAD");
+                execl("/bin/sh", "sh", script, "signal", (char *) NULL);
+                _exit(127);
             }
-            fclose(file);
+            if (home_wifi_task < 0) home_wifi_task = 0;
         }
-        bars = quality < 0 ? 3 : quality >= 55 ? 3 : quality >= 30 ? 2 : quality > 0 ? 1 : 0;
+        const long signal = status_number("/run/sourapple-quick/signal");
+        bars = signal >= -60 && signal < -1 ? 3 : signal >= -75 && signal < -1 ? 2 : 1;
+    } else {
+        home_wifi_poll = 0;
     }
     if (bars == home_wifi_current) return;
     home_wifi_current = bars;
@@ -1816,6 +1826,8 @@ int muxlaunch_main(void) {
                 [mux_input_dpad_down] = handle_down,
                 [mux_input_dpad_left] = handle_left,
                 [mux_input_dpad_right] = handle_right,
+                [mux_input_l1] = handle_left,
+                [mux_input_r1] = handle_right,
             },
         .release_handler = {[mux_input_menu] = handle_home_fallback},
         .hold_handler = {
