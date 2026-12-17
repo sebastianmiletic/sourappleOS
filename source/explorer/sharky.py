@@ -142,6 +142,7 @@ class Sharky:
         self.reboot_confirm = False
         self.return_page = None
         self.live_results = False
+        self.probe_launch_error = ""
 
     def animating(self):
         return self.diagnostics.state is not self.last_state or (
@@ -211,15 +212,18 @@ class Sharky:
             return True
         if key == "back" and self.panels:
             if self.live_results and self.panels[-1][0] in ("Wi-Fi results", "Probe activity", "Packet Count"):
-                self.diagnostics.stop_scan()
+                if not self.probe_launch_error:
+                    self.diagnostics.stop_scan()
                 self.live_results = False
+                self.probe_launch_error = ""
             _, self.cursor = self.panels.pop()
             self.notice = ""
             return True
         if key in ("start", "back"):
-            if state.active_scan or self.live_results:
+            if (state.active_scan or self.live_results) and not self.probe_launch_error:
                 self.diagnostics.stop_scan()
             self.live_results = False
+            self.probe_launch_error = ""
             self.page = None
             self.panels.clear()
             self.scroll = 0
@@ -310,10 +314,12 @@ class Sharky:
                     ("BLE results", state.ble.status, ("panel", "BLE results")),
                     ("Stop scan", "stopscan", ("stop_scan",))]
         if section in ("Probe activity", "Packet Count"):
+            if self.probe_launch_error:
+                return [("Could not start observation", self.probe_launch_error, ("none",))]
             return [(f"Channel {channel:02d}", f"{count} probe reports", ("detail", f"Channel {channel}",
                      (("Reports", str(count)), ("Channel", str(channel)), ("Event", "Wi-Fi probe request"),
-                      ("Source", "Live ESP32 aggregate")))) for channel, count in state.probe_counts] or [
-                         ("Listening for probe requests", state.probe_status, ("notice", state.probe_status))]
+                      ("Source", "ESP32 aggregate")))) for channel, count in state.probe_counts] or [
+                         ("No reports yet", state.probe_status or "Waiting for ESP32…", ("none",))]
         if section == "Channel analysis":
             return [(f"Channel {channel}", f"{count} observed APs", ("detail", f"Channel {channel}", (
                      ("Access points", str(count)), ("Strongest", f"{peak} dBm"), ("Median", f"{average:g} dBm"))))
@@ -437,10 +443,10 @@ class Sharky:
             if not self.notice and (not self.panels or self.panels[-1][0] != "SSID inventory"):
                 self.open_panel("SSID inventory")
         elif kind == "probe":
+            self.open_panel(args[0] if args else "Probe activity")
+            self.live_results = True
             self.send_command("sniffprobe", continuous=True)
-            if not self.notice:
-                self.live_results = True
-                self.open_panel(args[0] if args else "Probe activity")
+            self.probe_launch_error, self.notice = self.notice, ""
         elif kind == "stop_scan":
             self.notice = self.diagnostics.execute("stopscan")
         elif kind == "sort":
@@ -552,11 +558,11 @@ class Sharky:
         return tuple(part for line in cls.console_lines(state)
                      for part in wrap(line, 62, drop_whitespace=False, replace_whitespace=False))
 
-    def draw_list(self, rows, selected):
+    def draw_list(self, rows, selected, *, top=73, visible=VISIBLE_ROWS):
         d = self.screen
-        start = min(max(0, selected - VISIBLE_ROWS // 2), max(0, len(rows) - VISIBLE_ROWS))
-        for index, (title, subtitle, *_) in enumerate(rows[start:start + VISIBLE_ROWS], start):
-            y = 73 + (index - start) * 48
+        start = min(max(0, selected - visible // 2), max(0, len(rows) - visible))
+        for index, (title, subtitle, *_) in enumerate(rows[start:start + visible], start):
+            y = top + (index - start) * 48
             focused = index == selected
             if focused:
                 d.rounded(21, y, 598, 43, 10, (43, 44, 54))
@@ -644,9 +650,21 @@ class Sharky:
         else:
             rows = self.menu_rows(state)
             cursor = min(self.cursor, len(rows) - 1)
-            if self.live_results:
-                d.text("LIVE / B to stop", 24, 62, 13, GREEN)
-            self.draw_list(rows, cursor)
+            if self.panels and self.panels[-1][0] in ("Probe activity", "Packet Count"):
+                d.rounded(20, 68, 600, 55, 15, (24, 27, 34))
+                active = state.active_scan == "probe" and not self.probe_launch_error
+                summary = self.probe_launch_error or state.probe_status or "Waiting for ESP32…"
+                d.text(summary, 36, 79, 16, GREEN if active else DIM, max_width=565)
+                total = 0 if self.probe_launch_error else sum(count for _, count in state.probe_counts)
+                d.text(f"{total} reports · B Back", 36, 104, 13, DIM)
+                if rows[0][2][0] != "none":
+                    self.draw_list(rows, cursor, top=139, visible=6)
+                else:
+                    d.text(rows[0][0], 320, 210, 19, TEXT, align="center")
+            else:
+                if self.live_results:
+                    d.text("LIVE / B to stop", 24, 62, 13, GREEN)
+                self.draw_list(rows, cursor)
 
         self.draw_header(title, bool(state.fields))
         if self.notice:

@@ -811,9 +811,15 @@ static void status_open(void) {
 
 static void update_offer_tick(lv_timer_t *timer) {
     (void) timer;
-    char tag[96], dismissed[96];
+    char tag[96], dismissed[96], summary[144] = "System fixes and usability improvements.";
     if (status_panel || msgbox_active || hold_call || home_dialogue() || progress_onscreen != -1) return;
-    if (!status_read("/run/sourapple-update-available", tag, sizeof(tag))) return;
+    FILE *notice = fopen("/run/sourapple-update-available", "r");
+    if (!notice) return;
+    const int available = fgets(tag, sizeof(tag), notice) != NULL;
+    if (available && fgets(summary, sizeof(summary), notice)) summary[strcspn(summary, "\r\n")] = '\0';
+    fclose(notice);
+    if (!available) return;
+    tag[strcspn(tag, "\r\n")] = '\0';
     if (status_read("/run/sourapple-update-offered", dismissed, sizeof(dismissed)) && !strcmp(tag, dismissed)) return;
     FILE *seen = fopen("/run/sourapple-update-offered", "w");
     if (!seen) return;
@@ -821,10 +827,10 @@ static void update_offer_tick(lv_timer_t *timer) {
     fclose(seen);
     snprintf(offered_update, sizeof(offered_update), "%s", tag);
     const char *version = strstr(tag, "-v");
-    char description[128];
-    snprintf(description, sizeof(description), "SourAppleOS %s is ready to download.\nRestart after verification to install.",
-             version ? version + 1 : tag);
-    dialogue_set_description(&update_dlg, description);
+    char title[120];
+    snprintf(title, sizeof(title), "SourAppleOS %s", version ? version + 1 : tag);
+    lv_label_set_text(update_dlg.title_label, title);
+    dialogue_set_description(&update_dlg, summary);
     dialogue_open(&update_dlg, &theme);
 }
 
@@ -1959,9 +1965,22 @@ int muxlaunch_main(void) {
     update_dlg.safe_default = mux_confirm_nah;
     update_dlg.cancel_index = mux_confirm_nah;
     lv_obj_set_width(update_dlg.panel, lv_pct(76));
-    lv_obj_set_style_radius(update_dlg.panel, 17, 0);
+    lv_obj_set_style_radius(update_dlg.panel, 24, 0);
     lv_obj_set_style_bg_color(update_dlg.panel, lv_color_hex(0x191C25), 0);
     lv_obj_set_style_bg_opa(update_dlg.panel, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(update_dlg.panel, lv_color_hex(0x3A4357), 0);
+    lv_obj_set_style_border_opa(update_dlg.panel, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_hor(update_dlg.panel, 24, 0);
+    lv_obj_set_style_pad_ver(update_dlg.panel, 16, 0);
+    lv_obj_set_style_border_width(update_dlg.title_label, 0, 0);
+    lv_obj_set_style_pad_bottom(update_dlg.title_label, 14, 0);
+    lv_obj_set_style_text_color(update_dlg.title_label, lv_color_hex(0xECEFF6), 0);
+    lv_obj_set_style_text_color(update_dlg.description_label, lv_color_hex(0xB7C1D6), 0);
+    for (int i = 0; i < 2; ++i) {
+        lv_obj_set_width(update_dlg.options[i], 176);
+        lv_obj_set_style_radius(update_dlg.options[i], 13, 0);
+        lv_obj_set_style_pad_ver(update_dlg.options[i], 13, 0);
+    }
 
     adjust_wallpaper_element(ui_group, 0, wall_general);
     home_read_layout();

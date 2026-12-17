@@ -74,11 +74,11 @@ class UpdateTests(unittest.TestCase):
              patch.object(updater, 'STATUS', self.base / 'status'), \
              patch.object(updater, 'NOTICE', self.base / 'notice'), \
              patch.object(updater, 'wifi_connected', return_value=True), \
-             patch.object(updater, 'latest_release', return_value=(tag, 100)), \
+             patch.object(updater, 'latest_release', return_value=(tag, 100, "Better system updates.")), \
              patch.object(updater, 'fetch') as fetch:
             self.assertTrue(updater.check())
             fetch.assert_not_called()
-            self.assertEqual((self.base / 'notice').read_text().strip(), tag)
+            self.assertEqual((self.base / 'notice').read_text().splitlines()[0], tag)
             self.assertFalse((updater.STATE / 'queued').exists())
             with self.assertRaises(ValueError):
                 updater.queue('rg35xx-pro-db2a3bd0-v1.4.0')
@@ -99,7 +99,7 @@ class UpdateTests(unittest.TestCase):
              patch.object(updater, 'STATUS', self.base / 'status'), \
              patch.object(updater, 'NOTICE', self.base / 'notice'), \
              patch.object(updater, 'wifi_connected', return_value=True), \
-             patch.object(updater, 'latest_release', return_value=(tag, self.archive.stat().st_size)), \
+             patch.object(updater, 'latest_release', return_value=(tag, self.archive.stat().st_size, "Better system updates.")), \
              patch.object(updater, 'fetch', side_effect=download):
             updater.queue(tag)
             self.assertEqual((updater.STATE / 'queued' / 'tag').read_text(), tag)
@@ -141,3 +141,27 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual((state / 'base-identity/os_release.sh').read_text(), 'original generator\n')
         self.assertEqual((root / 'etc/sourapple-release').read_text(), release.read_text())
         self.assertEqual(base.read_text(), '2606.0_ANDROMEDA')
+
+    def test_release_note_is_short_plain_text(self):
+        self.assertEqual(updater.release_summary('# Changes\nImproves **updates**. More details.'), 'Improves updates.')
+        self.assertEqual(updater.release_summary(None), updater.DEFAULT_SUMMARY)
+        self.assertLessEqual(len(updater.release_summary('Long description ' * 22)), 120)
+
+    def test_interrupted_install_restores_existing_files_and_removes_new_files(self):
+        from unittest.mock import patch
+        root = self.base.resolve() / 'root'
+        stage = self.base.resolve() / 'stage'
+        backup = self.base.resolve() / '.update-backup-test'
+        journal = self.base / 'journal'
+        other = 'opt/sourapple/update.py'
+        for path, content in ((root / FRONTEND, 'previous'), (stage / FRONTEND, 'new'), (stage / other, 'new file')):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+        with patch.object(updater.os, 'sync'), patch.object(updater, 'read_version', return_value=(1, 2, 1)):
+            updater.install(stage, {FRONTEND, other}, root, backup, journal, 'rg35xx-pro-db2a3bd0-v1.2.2')
+            self.assertTrue(journal.is_file())
+            self.assertEqual((root / FRONTEND).read_text(), 'new')
+            self.assertTrue(updater.recover_install(journal, root, backup.parent))
+        self.assertEqual((root / FRONTEND).read_text(), 'previous')
+        self.assertFalse((root / other).exists())
+        self.assertFalse(journal.exists())

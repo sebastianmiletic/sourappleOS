@@ -207,6 +207,31 @@ class IcarusTests(unittest.TestCase):
         self.assertEqual(self.app.page, sharky.CONSOLE)
         self.usb.execute.assert_called_once_with("info")
 
+    def test_probe_opens_result_page_immediately_and_back_stops(self):
+        self.usb.state = DiagnosticState()
+        self.usb.execute.return_value = ""
+        self.app.page = sharky.WIFI
+        self.app.open_panel("Sniffers")
+        self.app.handle("select")
+        self.usb.execute.assert_called_once_with("sniffprobe", continuous=True)
+        self.assertEqual(self.app.panels[-1][0], "Probe activity")
+        self.assertEqual(self.app.menu_rows(self.usb.state)[0][2], ("none",))
+        self.usb.state = DiagnosticState(active_scan="probe", probe_counts=((6, 3),))
+        self.assertEqual(self.app.menu_rows(self.usb.state)[0][0], "Channel 06")
+        self.app.handle("back")
+        self.usb.stop_scan.assert_called_once()
+
+    def test_probe_opens_even_when_transport_is_unavailable(self):
+        self.usb.state = DiagnosticState()
+        self.usb.execute.return_value = "Connect a verified device"
+        self.app.page = sharky.WIFI
+        self.app.open_panel("Sniffers")
+        self.app.handle("select")
+        self.assertEqual(self.app.panels[-1][0], "Probe activity")
+        self.assertEqual(self.app.menu_rows(self.usb.state)[0][1], "Connect a verified device")
+        self.app.handle("back")
+        self.usb.stop_scan.assert_not_called()
+
     def test_attack_catalog_has_no_send_action(self):
         self.app.page = sharky.WIFI
         self.app.open_panel("Attacks")
@@ -440,11 +465,11 @@ class IcarusTests(unittest.TestCase):
         self.usb.execute.assert_called_once_with("list -b")
         self.assertEqual(self.app.panels[-1][0], "BLE results")
 
-    def test_rejected_discovery_stays_on_menu_with_error(self):
+    def test_rejected_probe_observation_explains_error_on_result_page(self):
         self.app.page = sharky.WIFI
         self.usb.state = DiagnosticState()
         self.usb.execute.return_value = "Connect a verified Marauder v1.21.1 device"
         self.app.open_panel("Sniffers")
         self.app.handle("select")
-        self.assertEqual(self.app.panels[-1][0], "Sniffers")
-        self.assertIn("Connect", self.app.notice)
+        self.assertEqual(self.app.panels[-1][0], "Probe activity")
+        self.assertIn("Connect", self.app.probe_launch_error)

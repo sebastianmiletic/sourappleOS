@@ -25,8 +25,9 @@ RETRY = 300
 POLL = 10
 STATUS = Path("/run/sourapple-update-status.json")
 NOTICE = Path("/run/sourapple-update-available")
-BASELINE = "rg35xx-pro-db2a3bd0-v1.2.1"
+BASELINE = "rg35xx-pro-db2a3bd0-v1.2.2"
 LIMIT = 256 * 1024 * 1024
+DEFAULT_SUMMARY = "System fixes and usability improvements."
 BOARD = "rg35xx-pro"
 BUILD = "db2a3bd0"
 
@@ -111,6 +112,8 @@ def atomic_text(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as handle:
         handle.write(text)
+        handle.flush()
+        os.fsync(handle.fileno())
         temporary = Path(handle.name)
     temporary.replace(path)
 
@@ -183,7 +186,7 @@ def report(state, **fields):
     atomic_text(STATUS, json.dumps({"state": state, "installed": ".".join(map(str, read_version())),
                                    "checked": int(time.time()), **fields}))
     if state == "available":
-        atomic_text(NOTICE, fields["tag"] + "\n")
+        atomic_text(NOTICE, fields["tag"] + "\n" + fields.get("summary", DEFAULT_SUMMARY) + "\n")
     else:
         NOTICE.unlink(missing_ok=True)
 
@@ -195,6 +198,22 @@ def wifi_connected():
                                                  timeout=3).strip()))
     except (OSError, subprocess.SubprocessError):
         return False
+
+
+def release_summary(body):
+    """Use one short, plain-text release-note sentence in the Home prompt."""
+    if not isinstance(body, str):
+        return DEFAULT_SUMMARY
+    lines = [line.strip() for line in body.splitlines() if line.strip() and not line.lstrip().startswith('#')]
+    if not lines:
+        return DEFAULT_SUMMARY
+    text = re.sub(r'\[([^\]]+)\]\([^)]*\)', r'\1', lines[0])
+    text = re.sub(r'https?://\S+|<[^>]*>|[`*_#]', '', text)
+    text = ' '.join(''.join(ch for ch in text if ch.isprintable()).split()).strip(' -')
+    sentence = re.split(r'(?<=[.!?])\s+', text, maxsplit=1)[0]
+    if len(sentence) > 120:
+        sentence = sentence[:117].rsplit(' ', 1)[0] + '…'
+    return sentence or DEFAULT_SUMMARY
 
 
 def latest_release(work):
@@ -212,14 +231,15 @@ def latest_release(work):
     size = assets[ARCHIVE]["size"]
     if not 0 < size <= LIMIT:
         raise ValueError("Release exceeds the download limit")
-    return tag, size
+    return tag, size, release_summary(release.get("body"))
 
 
 def check():
     with lock(), tempfile.TemporaryDirectory(dir=STATE) as temp:
         queued = STATE / "queued" / "tag"
         if queued.is_file():
-            report("queued", tag=queued.read_text())
+            summary = queued.with_name("summary")
+            report("queued", tag=queued.read_text(), summary=summary.read_text() if summary.is_file() else DEFAULT_SUMMARY)
             return True
         if not wifi_connected():
             report("offline")
@@ -229,8 +249,8 @@ def check():
         if release is None:
             report("current")
         else:
-            tag, size = release
-            report("available", tag=tag, size=size)
+            tag, size, summary = release
+            report("available", tag=tag, size=size, summary=summary)
         return True
 
 
@@ -242,8 +262,8 @@ def queue(accepted_tag):
         release = latest_release(work)
         if not release or release[0] != accepted_tag:
             raise ValueError("Release changed. Check for updates again.")
-        tag, size = release
-        report("downloading", tag=tag, size=size)
+        tag, size, summary = release
+        report("downloading", tag=tag, size=size, summary=summary)
         stage = work / "queued"
         stage.mkdir()
         for asset in (CHECKSUM, ARCHIVE):
@@ -252,11 +272,12 @@ def queue(accepted_tag):
         # Reject unsafe archives before offering a restart.
         payload_files(stage / ARCHIVE, work / "validation")
         (stage / "tag").write_text(tag)
+        (stage / "summary").write_text(summary)
         queued = STATE / "queued"
         if queued.exists():
             shutil.rmtree(queued)
         stage.rename(queued)
-        report("queued", tag=tag)
+        report("queued", tag=tag, summary=summary)
 
 
 def payload_files(payload, directory):
@@ -309,30 +330,72 @@ def replace(source, target):
         temporary.unlink(missing_ok=True)
 
 
-def install(directory, names, root, backup):
-    changed = []
+def restore_files(root, backup, originals):
+    for name, existed in reversed(tuple(originals.items())):
+        target = safe_target(root, name)
+        if existed:
+            replace(backup / name, target)
+        else:
+            target.unlink(missing_ok=True)
+
+
+def install(directory, names, root, backup, journal=None, tag=None):
+    # Back up every destination before changing the first file. The durable
+    # journal lets the next boot restore the originals after a power loss.
+    originals = {}
+    for name in sorted(names):
+        target = safe_target(root, name)
+        previous = backup / name
+        originals[name] = target.exists()
+        if originals[name]:
+            previous.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(target, previous)
+    if journal:
+        atomic_text(journal, json.dumps({"tag": tag, "backup": str(backup), "originals": originals}))
+        os.sync()
     try:
-        for name in sorted(names):
-            target = safe_target(root, name)
-            previous = backup / name
-            existed = target.exists()
-            if existed:
-                previous.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(target, previous)
-            replace(directory / name, target)
-            changed.append((target, previous if existed else None))
+        for name in originals:
+            replace(directory / name, safe_target(root, name))
     except Exception:
-        for target, previous in reversed(changed):
-            if previous:
-                replace(previous, target)
-            else:
-                target.unlink(missing_ok=True)
+        restore_files(root, backup, originals)
+        if journal:
+            os.sync()
+            journal.unlink(missing_ok=True)
         raise
+
+
+def recover_install(journal, root, backup_parent):
+    if not journal.is_file():
+        return False
+    record = json.loads(journal.read_text())
+    if version(record["tag"]) <= read_version():
+        journal.unlink()
+        return False
+    backup = Path(record["backup"])
+    if backup.parent != backup_parent or not backup.name.startswith(".update-backup-") or backup.is_symlink():
+        raise ValueError("Invalid update backup location")
+    originals = record["originals"]
+    for name, existed in originals.items():
+        relative = PurePosixPath(name)
+        if (relative.is_absolute() or ".." in relative.parts or not isinstance(existed, bool)
+                or not (name in EXACT or name.startswith(TREES))):
+            raise ValueError("Invalid update recovery entry")
+    restore_files(root, backup, originals)
+    os.sync()
+    journal.unlink()
+    return True
 
 
 def apply():
     with lock():
         queued = STATE / "queued"
+        journal = STATE / "active-install.json"
+        backup_parent = Path("/mnt/mmc/MUOS/development")
+        if recover_install(journal, Path("/"), backup_parent):
+            if queued.is_dir():
+                shutil.rmtree(queued)
+            report("error", message="Interrupted update restored. Check again to retry.")
+            return
         if not queued.is_dir():
             return
         tag = (queued / "tag").read_text()
@@ -355,8 +418,11 @@ def apply():
                 if re.search(r"not found|undefined symbol", link):
                     raise ValueError("Updated launcher failed its link check")
             backup = Path(tempfile.mkdtemp(prefix=".update-backup-", dir="/mnt/mmc/MUOS/development"))
-            install(directory, names, Path("/"), backup)
+            install(directory, names, Path("/"), backup, journal, tag)
+        os.sync()
         atomic_text(STATE / "installed", tag)
+        os.sync()
+        journal.unlink(missing_ok=True)
         report("current")
         shutil.rmtree(queued)
         os.sync()

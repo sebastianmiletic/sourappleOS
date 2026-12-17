@@ -94,20 +94,24 @@ class Updates:
         d.rounded(12, 8, 616, 48, 14, CARD)
         d.text('System Updates', 28, 20, 23, TEXT)
         d.text('Installed ' + self.status.get('installed', '—'), 612, 25, 15, MUTED, align='right')
-        d.rounded(20, 76, 600, 144, 17, CARD)
+        d.rounded(20, 76, 600, 166, 23, CARD)
         d.text(labels.get(state, 'Update status'), 38, 93, 25, TEXT)
         tag = self.status.get('tag', '')
         if tag:
             d.text('Version ' + tag.rsplit('-v', 1)[-1], 38, 137, 19, ACCENT)
         if self.status.get('size'):
             d.text(f"{self.status['size'] / 1048576:.1f} MB", 600, 139, 17, MUTED, align='right')
-        if self.status.get('message'):
+        if self.status.get('summary') and state in ('available', 'queued', 'downloading'):
+            from textwrap import wrap
+            for row, line in enumerate(wrap(self.status['summary'], 63)[:2]):
+                d.text(line, 38, 171 + row * 23, 16, MUTED, max_width=562)
+        elif self.status.get('message'):
             d.text(self.status['message'][:65], 38, 171, 15, MUTED)
         elif self.status.get('checked'):
             d.text('Last checked ' + time.strftime('%H:%M', time.localtime(self.status['checked'])), 38, 178, 15, MUTED)
         for index, label in enumerate(self.options()):
-            y = 244 + index * 57
-            d.rounded(20, y, 600, 49, 12, (52, 62, 82) if index == self.index else CARD)
+            y = 258 + index * 58
+            d.rounded(20, y, 600, 49, 16, (52, 62, 82) if index == self.index else CARD)
             d.text(label, 40, y + 13, 19, TEXT)
         d.text('Checks automatically when Wi-Fi connects', 22, 392, 16, MUTED)
         d.draw_line(20, 436, 620, 436, (63, 74, 94))

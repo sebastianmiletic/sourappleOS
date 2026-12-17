@@ -646,6 +646,8 @@ class Diagnostics:
                 self.cancel_scan.clear()
                 self.pending = mode
                 self.continuous = continuous and mode in ("wifi", "probe")
+                if mode == "probe":
+                    self.update(probe_counts=(), probe_status="Waiting for ESP32…")
             else:
                 self.pending = ("console", command)
                 if command == SSID_INVENTORY:
