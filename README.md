@@ -25,9 +25,13 @@ Flash the result to a spare card and let the first boot finish expanding storage
 
 <img src="docs/screenshots/icarus-connected.png" alt="Icarus dashboard connected to a CP2102 USB bridge" width="320"> <img src="docs/screenshots/wallpaper-gallery.png" alt="JDM collection in the wallpaper gallery" width="320">
 
+## System identity
+
+SourAppleOS is a Linux distribution derived from MustardOS for the RG35XX Pro. From v1.2.1 it reports its own name, version and distribution ID in `/etc/os-release`, retains the original compatibility build and identifies its upstream base as `muos`. It currently uses the upstream board kernel, drivers, frontend runtime and system services. The independent Linux port requires a separate bootable implementation and hardware validation.
+
 ## Automatic updates
 
-On RG35XX Pro systems using the `db2a3bd0` base build, the updater checks when Wi-Fi becomes connected and every six hours while connected. Home offers each newly available release once per boot. Open Settings → Updates to check manually, see the installed version, download and verify an update, and restart to install. The updater leaves games, saves, personal settings and credentials on the device. Replaced files are backed up under `MUOS/development`.
+On RG35XX Pro systems using the `db2a3bd0` base build, the updater checks when Wi-Fi becomes connected and every six hours while connected. After unlocking, Home displays a centered confirmation for each newly available release once per boot, with Update now and Later. Update now starts the download and offers a restart to finish installation. Open Settings → Updates to check manually, see the installed version, download and verify an update, and restart to install. The updater leaves games, saves, personal settings and credentials on the device. Replaced files are backed up under `MUOS/development`.
 
 Publish a public GitHub release containing `SourAppleOS-update.tar.gz` and `SourAppleOS-update.tar.gz.sha256`. Use a release tag such as `rg35xx-pro-db2a3bd0-v1.2.0`; the updater requires the exact supported board and base build. Use `python3 source/stage-sourapple.py STAGING_DIRECTORY --public-release` to stage a distribution without local wallpaper extras or the separately supplied VPN executable. An updated base firmware or disk partition layout still requires a new image.
 

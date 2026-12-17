@@ -9,9 +9,18 @@
 #include "ui/ui_muxlaunch.h"
 
 static mux_dialogue confirm_dlg;
+static mux_dialogue update_dlg;
+static char offered_update[96];
 
 static mux_dialogue tour_dlg;
 static int pending_power_action = 0;
+
+static mux_dialogue *home_dialogue(void) {
+    if (dialogue_active(&tour_dlg)) return &tour_dlg;
+    if (dialogue_active(&update_dlg)) return &update_dlg;
+    if (dialogue_active(&confirm_dlg)) return &confirm_dlg;
+    return NULL;
+}
 static uint32_t arc_hold_started = 0;
 static int arc_hold_fired = 0;
 
@@ -803,15 +812,20 @@ static void status_open(void) {
 static void update_offer_tick(lv_timer_t *timer) {
     (void) timer;
     char tag[96], dismissed[96];
-    if (status_panel || msgbox_active || hold_call || dialogue_active(&tour_dlg) || dialogue_active(&confirm_dlg)) return;
+    if (status_panel || msgbox_active || hold_call || home_dialogue() || progress_onscreen != -1) return;
     if (!status_read("/run/sourapple-update-available", tag, sizeof(tag))) return;
     if (status_read("/run/sourapple-update-offered", dismissed, sizeof(dismissed)) && !strcmp(tag, dismissed)) return;
     FILE *seen = fopen("/run/sourapple-update-offered", "w");
     if (!seen) return;
     fprintf(seen, "%s\n", tag);
     fclose(seen);
-    pending_power_action = 3;
-    show_confirm_dialog("SourAppleOS update available. View update?");
+    snprintf(offered_update, sizeof(offered_update), "%s", tag);
+    const char *version = strstr(tag, "-v");
+    char description[128];
+    snprintf(description, sizeof(description), "SourAppleOS %s is ready to download.\nRestart after verification to install.",
+             version ? version + 1 : tag);
+    dialogue_set_description(&update_dlg, description);
+    dialogue_open(&update_dlg, &theme);
 }
 
 static void handle_a(void) {
@@ -824,15 +838,28 @@ static void handle_a(void) {
 
     if (msgbox_active || hold_call) return;
 
+    if (dialogue_active(&update_dlg)) {
+        const int accepted = update_dlg.selected == mux_confirm_yep;
+        dialogue_dismiss(&update_dlg);
+        if (accepted) {
+            FILE *request = fopen("/run/sourapple-update-start", "w");
+            if (request) {
+                fprintf(request, "%s\n", offered_update);
+                fclose(request);
+            }
+            load_mux("sourapple-update-offer");
+            safe_quit(0);
+            mux_input_stop();
+        }
+        return;
+    }
+
     if (dialogue_active(&confirm_dlg)) {
         const mux_confirm_opt opt = (mux_confirm_opt) confirm_dlg.selected;
         dialogue_dismiss(&confirm_dlg);
 
         if (opt == mux_confirm_yep) {
-            if (pending_power_action == 3) {
-                load_mux("sourapple-update-offer");
-                safe_quit(0);
-            } else if (pending_power_action == 1) {
+            if (pending_power_action == 1) {
                 toast_message(lang.generic.rebooting, tst_wait_f);
                 load_mux("reboot");
             } else {
@@ -1000,6 +1027,11 @@ static void handle_b(void) {
     if (dialogue_active(&tour_dlg)) return;
     if (hold_call) return;
 
+    if (dialogue_active(&update_dlg)) {
+        dialogue_mark_cancelled(&update_dlg);
+        dialogue_dismiss(&update_dlg);
+        return;
+    }
     if (dialogue_active(&confirm_dlg)) {
         dialogue_mark_cancelled(&confirm_dlg);
         dialogue_dismiss(&confirm_dlg);
@@ -1021,14 +1053,13 @@ static void handle_x_press(void) {
         mux_input_stop();
         return;
     }
-    if (dialogue_active(&tour_dlg)) return;
+    if (home_dialogue()) return;
 
     orientation_handle_skip();
 }
 
 static void handle_x(void) {
-    if (status_panel) return;
-    if (dialogue_active(&tour_dlg)) return;
+    if (status_panel || home_dialogue()) return;
 
     if (orientation_handle_skip()) return;
 
@@ -1043,7 +1074,7 @@ static void handle_x(void) {
 }
 
 static int arc_launch_allowed(void) {
-    return current_item_index == 3 && !status_panel && !msgbox_active && !dialogue_active(&tour_dlg) && !dialogue_active(&confirm_dlg)
+    return current_item_index == 3 && !status_panel && !msgbox_active && !home_dialogue()
            && !hold_call;
 }
 
@@ -1068,7 +1099,7 @@ static void handle_arc_release(void) {
 }
 
 static void handle_help(void) {
-    if (msgbox_active || progress_onscreen != -1 || hold_call || dialogue_active(&confirm_dlg)) return;
+    if (msgbox_active || progress_onscreen != -1 || hold_call || home_dialogue()) return;
 
     play_sound(snd_info_open);
     show_help();
@@ -1081,7 +1112,7 @@ static void home_single_press(lv_timer_t *timer __attribute__((unused))) {
 }
 
 static void handle_home(void) {
-    if (msgbox_active || hold_call || dialogue_active(&confirm_dlg) || dialogue_active(&tour_dlg)
+    if (msgbox_active || hold_call || home_dialogue()
         || progress_onscreen != -1) return;
     if (home_tap_timer) {
         lv_timer_del(home_tap_timer);
@@ -1735,8 +1766,8 @@ static void mugar_horizontal(const int direction) {
 static void handle_up(void) {
     if (status_panel) { quick_select(-1); return; }
     if (msgbox_active) return;
-    if (dialogue_active(&tour_dlg) || dialogue_active(&confirm_dlg)) {
-        dialogue_handle_dpad(dialogue_active(&tour_dlg) ? &tour_dlg : &confirm_dlg, &theme, -1, 1);
+    if (home_dialogue()) {
+        dialogue_handle_dpad(home_dialogue(), &theme, -1, 1);
         return;
     }
     if (!mugar_top_row()) {
@@ -1749,8 +1780,8 @@ static void handle_up(void) {
 static void handle_down(void) {
     if (status_panel) { quick_select(1); return; }
     if (msgbox_active) return;
-    if (dialogue_active(&tour_dlg) || dialogue_active(&confirm_dlg)) {
-        dialogue_handle_dpad(dialogue_active(&tour_dlg) ? &tour_dlg : &confirm_dlg, &theme, +1, 1);
+    if (home_dialogue()) {
+        dialogue_handle_dpad(home_dialogue(), &theme, +1, 1);
         return;
     }
     if (mugar_top_row()) {
@@ -1762,8 +1793,8 @@ static void handle_down(void) {
 static void handle_left(void) {
     if (status_panel) { quick_apply(-1); return; }
     if (msgbox_active) return;
-    if (dialogue_active(&tour_dlg) || dialogue_active(&confirm_dlg)) {
-        dialogue_handle_dpad(dialogue_active(&tour_dlg) ? &tour_dlg : &confirm_dlg, &theme, -1, 0);
+    if (home_dialogue()) {
+        dialogue_handle_dpad(home_dialogue(), &theme, -1, dialogue_active(&update_dlg));
         return;
     }
     set_nav_input_dir(nav_dir_left);
@@ -1773,8 +1804,8 @@ static void handle_left(void) {
 static void handle_right(void) {
     if (status_panel) { quick_apply(1); return; }
     if (msgbox_active) return;
-    if (dialogue_active(&tour_dlg) || dialogue_active(&confirm_dlg)) {
-        dialogue_handle_dpad(dialogue_active(&tour_dlg) ? &tour_dlg : &confirm_dlg, &theme, +1, 0);
+    if (home_dialogue()) {
+        dialogue_handle_dpad(home_dialogue(), &theme, +1, dialogue_active(&update_dlg));
         return;
     }
     set_nav_input_dir(nav_dir_right);
@@ -1921,6 +1952,16 @@ int muxlaunch_main(void) {
     );
 
     tour_dlg.safe_default = mux_confirm_yep;
+
+    const char *update_options[] = {"Update now", "Later"};
+    dialogue_init_choice(&update_dlg, &theme, ui_screen, "System update available", "A new SourAppleOS release is available.",
+                         update_options, 2, lang.generic.select, "Later");
+    update_dlg.safe_default = mux_confirm_nah;
+    update_dlg.cancel_index = mux_confirm_nah;
+    lv_obj_set_width(update_dlg.panel, lv_pct(76));
+    lv_obj_set_style_radius(update_dlg.panel, 17, 0);
+    lv_obj_set_style_bg_color(update_dlg.panel, lv_color_hex(0x191C25), 0);
+    lv_obj_set_style_bg_opa(update_dlg.panel, LV_OPA_COVER, 0);
 
     adjust_wallpaper_element(ui_group, 0, wall_general);
     home_read_layout();

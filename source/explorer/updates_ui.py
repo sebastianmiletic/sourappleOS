@@ -6,6 +6,7 @@ import time
 
 STATUS = Path('/run/sourapple-update-status.json')
 UPDATER = '/opt/sourapple/update.py'
+START_REQUEST = Path('/run/sourapple-update-start')
 BASE = (16, 20, 29)
 CARD = (30, 38, 52)
 TEXT = (237, 242, 249)
@@ -22,7 +23,14 @@ class Updates:
         self.process = None
         self.status = {}
         self.refresh()
-        if not self.status or self.status.get('state') in ('offline', 'error'):
+        try:
+            accepted = START_REQUEST.read_text().strip()
+            START_REQUEST.unlink()
+        except OSError:
+            accepted = ''
+        if accepted and self.status.get('state') == 'available' and self.status.get('tag') == accepted:
+            self.start('queue', accepted)
+        elif not self.status or self.status.get('state') in ('offline', 'error'):
             self.start('check')
 
     def refresh(self):
@@ -41,6 +49,8 @@ class Updates:
 
     def options(self):
         state = self.status.get('state')
+        if self.process is not None:
+            return ('Back',)
         if state == 'available':
             return ('Download and verify update', 'Check for updates')
         if state == 'queued':

@@ -115,3 +115,29 @@ class UpdateTests(unittest.TestCase):
              patch.object(updater, 'latest_release') as latest:
             self.assertFalse(updater.check())
             latest.assert_not_called()
+
+    def test_identity_retains_base_and_uses_installed_release(self):
+        from unittest.mock import patch
+        root = self.base / 'root'
+        generator = root / 'opt/muos/script/system/os_release.sh'
+        generator.parent.mkdir(parents=True)
+        generator.write_text('original generator\n')
+        base = root / 'opt/muos/config/system/version'
+        base.parent.mkdir(parents=True)
+        base.write_text('2606.0_ANDROMEDA')
+        release = root / 'usr/lib/os-release'
+        release.parent.mkdir(parents=True)
+        release.write_text('ID=muos\nBUILD_ID=db2a3bd0\n')
+        state = self.base / 'state'
+        state.mkdir()
+        (state / 'installed').write_text('rg35xx-pro-db2a3bd0-v1.2.0')
+        with patch.object(updater, 'STATE', state):
+            updater.ensure_identity(root)
+            updater.ensure_identity(root)
+        self.assertIn('ID=sourappleos\n', release.read_text())
+        self.assertIn('VERSION_ID=1.2.0\n', release.read_text())
+        self.assertIn('BASE_BUILD_ID=db2a3bd0\n', release.read_text())
+        self.assertIn('BASE_VERSION_ID=2606.0\n', release.read_text())
+        self.assertEqual((state / 'base-identity/os_release.sh').read_text(), 'original generator\n')
+        self.assertEqual((root / 'etc/sourapple-release').read_text(), release.read_text())
+        self.assertEqual(base.read_text(), '2606.0_ANDROMEDA')

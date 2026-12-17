@@ -25,7 +25,7 @@ RETRY = 300
 POLL = 10
 STATUS = Path("/run/sourapple-update-status.json")
 NOTICE = Path("/run/sourapple-update-available")
-BASELINE = "rg35xx-pro-db2a3bd0-v1.2.0"
+BASELINE = "rg35xx-pro-db2a3bd0-v1.2.1"
 LIMIT = 256 * 1024 * 1024
 BOARD = "rg35xx-pro"
 BUILD = "db2a3bd0"
@@ -115,12 +115,76 @@ def atomic_text(path, text):
     temporary.replace(path)
 
 
+def identity_text(installed, base_version):
+    """Name the derived distribution and retain the original compatibility ID."""
+    release = '.'.join(map(str, version(installed)))
+    if not re.fullmatch(r'[A-Za-z0-9_.-]+', base_version):
+        raise ValueError('Invalid base firmware version')
+    return (f'NAME=SourAppleOS\nID=sourappleos\nVERSION_ID={release}\n'
+            f'VERSION="{release}"\nPRETTY_NAME="SourAppleOS {release}"\n'
+            'ID_LIKE=muos\nANSI_COLOR="1;37"\n'
+            f'HOME_URL="https://github.com/{REPOSITORY}"\n'
+            f'SUPPORT_URL="https://github.com/{REPOSITORY}/issues"\n'
+            f'BUILD_ID={BUILD}\nBASE_BUILD_ID={BUILD}\nBASE_VERSION_ID={base_version}\n')
+
+
+def ensure_identity(root=Path('/')):
+    """Persist the SourAppleOS identity without changing the firmware compatibility files."""
+    installed = STATE / 'installed'
+    tag = installed.read_text().strip() if installed.is_file() else BASELINE
+    base_version = (root / 'opt/muos/config/system/version').read_text().strip().split('_', 1)[0]
+    identity = identity_text(tag, base_version)
+    marker = root / 'etc/sourapple-release'
+    os_release = root / 'usr/lib/os-release'
+    generator = root / 'opt/muos/script/system/os_release.sh'
+    if not generator.is_file() or not os_release.is_file():
+        raise OSError('Expected base OS release files are missing')
+    # The boot generator reads the installed version marker, falling back to
+    # the version shipped by a freshly built SourAppleOS image.
+    script = ('''#!/bin/sh
+# SourAppleOS distribution release metadata
+set -e
+release=$(cat /opt/sourapple/updater/installed 2>/dev/null || echo ''' + BASELINE + ''')
+version=${release##*-v}
+base=$(cat /opt/muos/config/system/version)
+base=${base%%_*}
+output=$(mktemp /usr/lib/.sourapple-release.XXXXXX)
+cat >"$output" <<EOF
+NAME=SourAppleOS
+ID=sourappleos
+VERSION_ID=$version
+VERSION="$version"
+PRETTY_NAME="SourAppleOS $version"
+ID_LIKE=muos
+ANSI_COLOR="1;37"
+HOME_URL="https://github.com/sebastianmiletic/sourappleOS"
+SUPPORT_URL="https://github.com/sebastianmiletic/sourappleOS/issues"
+BUILD_ID=db2a3bd0
+BASE_BUILD_ID=db2a3bd0
+BASE_VERSION_ID=$base
+EOF
+chmod 644 "$output"
+mv -f "$output" /usr/lib/os-release
+''')
+    original = STATE / 'base-identity'
+    original.mkdir(parents=True, exist_ok=True)
+    for path, content, mode in ((generator, script, 0o755), (os_release, identity, 0o644),
+                                (marker, identity, 0o644)):
+        if path.is_file() and path.read_text() == content:
+            continue
+        backup = original / path.name
+        if path.is_file() and not backup.exists():
+            shutil.copy2(path, backup)
+        atomic_text(path, content)
+        path.chmod(mode)
+
+
 def report(state, **fields):
     atomic_text(STATUS, json.dumps({"state": state, "installed": ".".join(map(str, read_version())),
                                    "checked": int(time.time()), **fields}))
     if state == "available":
         atomic_text(NOTICE, fields["tag"] + "\n")
-    elif state in ("current", "queued"):
+    else:
         NOTICE.unlink(missing_ok=True)
 
 
@@ -299,7 +363,7 @@ def apply():
 
 
 def main():
-    if len(sys.argv) < 2 or sys.argv[1] not in ("apply", "watch", "check", "queue"):
+    if len(sys.argv) < 2 or sys.argv[1] not in ("apply", "watch", "check", "queue", "identity"):
         return 2
     if not supported():
         report("unsupported")
@@ -307,6 +371,10 @@ def main():
     action = sys.argv[1]
     if action == "apply":
         apply()
+        ensure_identity()
+        return 0
+    if action == "identity":
+        ensure_identity()
         return 0
     if action == "check":
         check()
@@ -316,6 +384,7 @@ def main():
             return 2
         queue(sys.argv[2])
         return 0
+    ensure_identity()
     with (Path("/run") / "sourapple-updater.pidlock").open("a") as watcher:
         fcntl.flock(watcher, fcntl.LOCK_EX | fcntl.LOCK_NB)
         previous = False
