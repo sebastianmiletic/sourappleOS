@@ -5,12 +5,14 @@ import tempfile
 
 HOME = Path(__file__).resolve().parent.parent / "home-slide"
 LABELS = ("Explore", "Favourites", "History", "Applications", "Search", "Balatro",
-          "Mustard Terminal", "Icarus", "Chlamydia", "OpenCloud", "SourApple Music", "Photos")
+          "Mustard Terminal", "Icarus", "Clamidia", "OpenCloud", "SourApple Music", "Photos")
 ART = ("explore", "collection", "history", "apps", "search", "balatro", "terminal",
        "fishy", "chlamydia", "opencloud", "music", "photos")
 DEFAULT = [0, 1, 2, 3, 10, 9, 5, 6, 7, 8, 11]
 CORE = frozenset((0, 1, 2, 3))
 MAX_PINS = 12
+BUILTIN_APPS = {"OpenCloud": 9, "SourApple Music": 10, "Photos": 11,
+                "Mustard Terminal": 6, "Icarus": 7, "Clamidia": 8}
 VERSION = 4
 
 
@@ -86,8 +88,7 @@ def toggle(kind, path, title):
     pins = records()
     fields = layout()
     order = order_values(fields, pins)
-    builtin = {"OpenCloud": 9, "SourApple Music": 10, "Photos": 11, "Mustard Terminal": 6, "Icarus": 7}
-    index = builtin.get(title) if kind == "app" else None
+    index = BUILTIN_APPS.get(title) if kind == "app" else None
     if kind == "game" and Path(path).name.casefold() == "balatro.sh":
         index = 5
     if index is None:

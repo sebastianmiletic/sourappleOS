@@ -16,8 +16,9 @@ local musicFocus = 2
 local transport = {'previous', 'music', 'next'}
 local quick = {'Volume', 'Brightness', 'Low power', 'Music', 'Wi-Fi', 'Bluetooth'}
 local picker, pickerIndex, pickerWorker
-local tabOrder = {quick = 1, pause = 2, mods = 2, catalogue = 2}
-local tabs = {'quick', 'pause'}
+local tabOrder = {quick = 1, pause = 2, mods = 2, catalogue = 2, vpn = 3}
+local tabs = {'quick', 'pause', 'vpn'}
+local vpnWorker
 local networkTask
 local telemetry, nextSample = {}, 0
 local feelInstalled = false
@@ -127,10 +128,23 @@ local function run(command, name)
     task:start(line)
     notice = 'Working…'
 end
+local function vpnRun(action)
+    if vpnWorker and vpnWorker:isRunning() then return end
+    vpnWorker=love.thread.newThread(love.filesystem.newFileData('os.execute((...))','sourapple-vpn.lua'))
+    vpnWorker:start('env -u LD_PRELOAD -u LD_LIBRARY_PATH python3 /mnt/mmc/MUOS/theme/sourapple/explorer/clamidia_client.py quick-'..action)
+end
+local function vpnValues()
+    local file = io.open('/run/sourapple-clamidia/quick.txt','r')
+    if not file then return 'Checking…', 'Connect', '' end
+    local state, action, detail = file:read('*l','*l','*l')
+    file:close()
+    return state or 'Checking…', action or 'Connect', detail or ''
+end
 local function rowValues()
     if tab == 'quick' then return quick end
     if tab == 'pause' then return choices end
     if tab == 'catalogue' then return catalogue end
+    if tab == 'vpn' then return {'Connection', 'Check connection'} end
     local labels = {'Browse and update mods'}
     if restartPending then labels[#labels+1] = 'Restart Balatro' end
     for _, row in ipairs(localMods) do labels[#labels+1] = row[1] end
@@ -170,6 +184,7 @@ local function go(button)
     if button == 'leftshoulder' or button == 'rightshoulder' then
         local delta = button == 'leftshoulder' and -1 or 1
         tab, index = tabs[(tabOrder[tab] + delta - 1) % #tabs + 1], 1
+        if tab == 'vpn' then vpnRun('status') end
     elseif (tab == 'quick') and (button == 'dpleft' or button == 'dpright') then
         if index <= 4 then quickAction(button == 'dpleft' and 'left' or 'right', index) end
     elseif button == 'dpup' then index = (index - 2) % #list + 1
@@ -193,6 +208,8 @@ local function go(button)
                 tab, index = 'mods', 1
                 run('list')
             elseif index == 4 then quitFocus = 1 end
+        elseif tab == 'vpn' then
+            vpnRun(index == 1 and 'toggle' or 'check')
         elseif tab == 'mods' then
             if index == 1 then tab, index = 'catalogue', 1
             elseif list[index] == 'Restart Balatro' then
@@ -311,7 +328,7 @@ function love.draw()
     local w,h = g.getDimensions()
     g.scale(w / 640, h / 480)
     fill(0,0,376,480,{.067,.079,.112,1},12)
-    for i,name in ipairs({'settings','fps'}) do
+    for i,name in ipairs({'settings','fps','vpn'}) do
         local x = 20+(i-1)*53
         if i == tabOrder[tab] then fill(x,12,47,33,{.18,.21,.29,1},7) end
         icon(name,x+11,16)
@@ -391,6 +408,20 @@ function love.draw()
             text(label,46,y+10,17)
             if choice==quitFocus then text('A',314,y+10,16) end
         end
+    elseif tab == 'vpn' then
+        local state, action, detail = vpnValues()
+        text('Clamidia VPN',22,69,24)
+        text(state,22,109,17,{.61,.66,.76,1})
+        for row,label in ipairs({action,'Check connection'}) do
+            local y = 153 + (row-1)*53
+            fill(18,y,340,44,row==index and {.18,.23,.33,1} or {.12,.15,.22,1},8)
+            text(label,34,y+10,17)
+            if row==index then text('A',326,y+10,16) end
+        end
+        g.setColor(.61,.66,.76,1)
+        if not font[15] then font[15] = g.newFont(15) end
+        g.setFont(font[15])
+        g.printf(detail,22,273,329)
     else
         local title=({pause='Balatro',mods='Installed mods',catalogue='Mod catalogue'})[tab]
         text(title,22,67,21)

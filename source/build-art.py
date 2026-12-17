@@ -2,15 +2,19 @@
 import argparse
 import math
 import random
+import sys
+from array import array
 import wave as wav
 import struct
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 from build_wallpapers import build_wallpapers
+from explorer.home_pins import ART as HOME_ART, LABELS as HOME_LABELS
 
 parser = argparse.ArgumentParser()
 parser.add_argument("output", type=Path)
 parser.add_argument("--wallpaper", type=Path)
+parser.add_argument("--public-release", action="store_true")
 args = parser.parse_args()
 project = Path(__file__).resolve().parent.parent
 theme = args.output
@@ -44,7 +48,7 @@ charge.rectangle((29, 12, 31, 20), fill="#60e49a")
 charge.polygon(((17, 9), (11, 17), (15, 17), (13, 23), (21, 14), (16, 14)), fill="#60e49a")
 battery_charge.save(icons / "battery-charge.png")
 for name in ("home", "settings", "clock", "title", "empty", "play", "pause", "previous", "next",
-             "song", "playlist", "search", "add", "download", "save", "load", "slots", "exit", "mods"):
+             "song", "playlist", "search", "add", "download", "save", "load", "slots", "exit", "mods", "vpn"):
     image = Image.new("RGBA", (32, 32))
     pen = ImageDraw.Draw(image)
     if name == "home":
@@ -54,6 +58,10 @@ for name in ("home", "settings", "clock", "title", "empty", "play", "pause", "pr
         pen.ellipse((6,6,26,26), outline=palette, width=5)
         for x,y in ((14,2),(14,25),(2,14),(25,14),(5,5),(5,22),(22,5),(22,22)):
             pen.rounded_rectangle((x,y,x+5,y+5), radius=1, fill=palette)
+    elif name == "vpn":
+        pen.line(((16, 3), (27, 7), (26, 18), (23, 24), (16, 29), (9, 24),
+                  (6, 18), (5, 7), (16, 3)), fill=palette, width=2, joint="curve")
+        pen.line(((11, 15), (14, 19), (21, 12)), fill=palette, width=2, joint="curve")
     elif name == "clock":
         pen.ellipse((4,4,28,28), outline=palette, width=3)
         pen.line((16,8,16,16,22,20), fill=palette, width=3)
@@ -129,7 +137,7 @@ app_glyphs = {"photos": camera}
 def icarus_glyph(kind):
     image = Image.new("RGBA", (160, 160))
     pen = ImageDraw.Draw(image)
-    ink = "#e0e7f5"
+    ink = "#e3e3e7"
     if kind == "device":
         pen.rounded_rectangle((43, 43, 117, 117), 12, outline=ink, width=6)
         pen.rounded_rectangle((61, 61, 99, 99), 6, outline=ink, width=5)
@@ -180,7 +188,16 @@ icarus_cards = (
     ("icarus-help", None, "Help", "Command reference"),
     ("icarus-reboot", None, "Reboot", "Restart the ESP32"),
 )
-app_glyphs.update({name: icarus_glyph(name.removeprefix("icarus-")) for name, *_ in icarus_cards})
+
+def icarus_surface(size, top, bottom, border):
+    mask = Image.new("L", size)
+    bounds = (0, 0, size[0] - 1, size[1] - 1)
+    ImageDraw.Draw(mask).rounded_rectangle(bounds, 12, fill=255)
+    panel = ImageOps.colorize(Image.linear_gradient("L"), top, bottom).resize(size).convert("RGBA")
+    ImageDraw.Draw(panel).rounded_rectangle(bounds, 12, outline=border)
+    panel.putalpha(mask)
+    return panel
+
 
 # A compact, legible four-state signal indicator for the customizable Home header.
 for bars in range(4):
@@ -190,7 +207,7 @@ for bars in range(4):
         x = 4 + index * 9
         tint = palette if index < bars else "#535967"
         pen.rounded_rectangle((x, 29-height, x+4, 29), radius=1, fill=tint)
-    image.save(icons / f"wifi-{bars}.png")
+    image.resize((23, 23), Image.Resampling.LANCZOS).save(icons / f"wifi-{bars}.png")
 
 presets = {
     "Ink": ("#11141d", "#11141d"), "Slate": ("#292d38", "#292d38"),
@@ -276,7 +293,8 @@ for title, colors in {
         draw.line(wave, fill=(*rgb, 26 + band * 3), width=1)
     ribbon.save(live / f"{title}.png", optimize=True)
 
-for collection in ("assets/wallpapers", "packages/web-wallpapers"):
+collections = ("assets/wallpapers",) if args.public_release else ("assets/wallpapers", "packages/web-wallpapers")
+for collection in collections:
     for wallpaper in sorted((project / collection).glob("*.jpg")):
         with Image.open(wallpaper) as image:
             fitted = ImageOps.fit(image.convert("RGB"), (640, 480), Image.Resampling.LANCZOS)
@@ -307,9 +325,110 @@ def tile_font(size, bold=False):
     return ImageFont.truetype("DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf", size)
 
 
+def home_icon(name):
+    if name in ("fishy", "terminal", "chlamydia"):
+        return icarus_glyph({"fishy": "recon", "terminal": "console", "chlamydia": "device"}[name])
+    if name == "photos":
+        return camera
+    if name == "music":
+        mark = Image.new("RGBA", (160, 160))
+        glyph = ImageOps.contain(apple, (86, 86), Image.Resampling.NEAREST)
+        mark.alpha_composite(glyph, ((160 - glyph.width) // 2, (160 - glyph.height) // 2))
+        return mark
+    mark = Image.new("RGBA", (160, 160))
+    pen = ImageDraw.Draw(mark)
+    ink = "#e3e8f2"
+    if name == "explore":
+        pen.ellipse((38, 38, 122, 122), outline=ink, width=5)
+        pen.polygon(((98, 61), (88, 89), (62, 101), (72, 71)), outline=ink, width=4)
+    elif name == "collection":
+        pen.line(((80, 38), (92, 66), (122, 69), (99, 89), (107, 119), (80, 103),
+                  (53, 119), (61, 89), (38, 69), (68, 66), (80, 38)), fill=ink, width=5, joint="curve")
+    elif name == "history":
+        pen.arc((40, 38, 122, 120), -165, 165, fill=ink, width=5)
+        pen.line(((38, 39), (38, 67), (64, 67)), fill=ink, width=5)
+        pen.line(((81, 56), (81, 80), (98, 94)), fill=ink, width=5)
+    elif name == "search":
+        pen.ellipse((39, 39, 101, 101), outline=ink, width=6)
+        pen.line((94, 94, 121, 121), fill=ink, width=7)
+    elif name == "balatro":
+        pen.rounded_rectangle((45, 42, 104, 122), 8, outline=ink, width=5)
+        pen.line(((65, 31), (119, 43), (113, 73)), fill=ink, width=5)
+        pen.polygon(((74, 63), (88, 80), (74, 97), (60, 80)), fill=ink)
+    elif name == "opencloud":
+        pen.ellipse((58, 42, 106, 96), fill=ink)
+        pen.ellipse((35, 66, 81, 112), fill=ink)
+        pen.ellipse((82, 63, 125, 112), fill=ink)
+        pen.rectangle((57, 78, 104, 112), fill=ink)
+    elif name == "pin-youtube":
+        pen.rounded_rectangle((35, 50, 125, 110), 14, outline=ink, width=5)
+        pen.polygon(((72, 66), (96, 80), (72, 94)), fill=ink)
+    elif name == "pin-game":
+        pen.rounded_rectangle((34, 55, 126, 108), 17, outline=ink, width=5)
+        pen.line((48, 82, 76, 82), fill=ink, width=5)
+        pen.line((62, 68, 62, 96), fill=ink, width=5)
+        for x, y in ((94, 84), (108, 74)):
+            pen.ellipse((x - 4, y - 4, x + 4, y + 4), fill=ink)
+    else:
+        for x in (41, 84):
+            for y in (41, 84):
+                pen.rounded_rectangle((x, y, x + 34, y + 34), 6, outline=ink, width=5)
+    return mark
+
+
+for name, label in (*zip(HOME_ART, HOME_LABELS), ("pin-app", ""), ("pin-game", ""), ("pin-youtube", "YouTube")):
+    glyph = home_icon(name)
+    for suffix in ("", "-side"):
+        with Image.open(project / "assets/home-tile-masks" / f"apps{suffix}.png") as mask:
+            alpha = mask.convert("L")
+        left, top, right, bottom = alpha.getbbox()
+        width, height = right - left, bottom - top
+        base = Image.new("RGBA", alpha.size)
+        gradient = ("#1d222e", "#111318") if suffix else ("#303848", "#171a24")
+        base.paste(ImageOps.colorize(Image.linear_gradient("L"), *gradient).resize((width, height)), (left, top))
+        for look in ("icon-only", "icon-corner", "icon-center"):
+            art = base.copy()
+            corner = look == "icon-corner"
+            size = round(width * (.31 if corner else .68))
+            x = left + round(width * .06) if corner else (left + right - size) // 2
+            center_y = (top + bottom) // 2 if look == "icon-only" else top + round(height * .42)
+            y = top + round(height * .045) if corner else center_y - size // 2
+            art.alpha_composite(glyph.resize((size, size), Image.Resampling.LANCZOS), (x, y))
+            if look != "icon-only" and label:
+                ImageDraw.Draw(art).text(((left + right) // 2, top + round(height * .79)), label, anchor="mm",
+                                        font=tile_font(round(width * .088)), fill="#e6eaf2")
+            art.putalpha(alpha)
+            path = tiles / "looks" / look / f"{name}{suffix}.png"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            art.save(path, optimize=True)
+
+
+for name, _, title, _ in icarus_cards:
+    glyph = icarus_glyph(name.removeprefix("icarus-"))
+    glyph.save(tiles / f"{name}-glyph.png")
+    for suffix, size, top, bottom, border in (
+        ("", 300, "#2b2b2e", "#161618", "#414145"),
+        ("-side", 184, "#1b1b1e", "#111113", "#2a2a2d"),
+    ):
+        panel = icarus_surface((size, size), top, bottom, border)
+        icon_size = round(size * .50)
+        icon = glyph.resize((icon_size, icon_size), Image.Resampling.LANCZOS)
+        if suffix:
+            icon.putalpha(icon.getchannel("A").point(lambda value: value * 62 // 100))
+        offset = (size - icon_size) // 2
+        panel.alpha_composite(icon, (offset, offset))
+        ImageDraw.Draw(panel).text((size // 2, round(size * .81)), title, anchor="mm",
+                                   font=tile_font(round(size * .086)),
+                                   fill="#9b9b9f" if suffix else "#eeeeef")
+        panel.save(tiles / f"{name}{suffix}.png")
+
+icarus_surface((552, 224), "#28282b", "#151517", "#3a3a3d").save(tiles / "icarus-panel.png")
+
+
 tile_art = (
     ("balatro", "balatro.jpeg", "Balatro", "Poker roguelike"),
     ("fishy", None, "Icarus", "Device interface"),
+    ("chlamydia", None, "Clamidia", "Chondria VPN"),
     ("opencloud", None, "OpenCloud", "Watch and browse"),
     ("music", None, "SourApple Music", "Offline songs and playlists"),
     ("photos", None, "Photos", "Handheld screenshots"),
@@ -317,19 +436,11 @@ tile_art = (
     ("pin-youtube", None, "YouTube", "Watch videos"),
     ("pin-game", None, "", "Game"),
 )
-for name, photo, title, subtitle in (*tile_art, *icarus_cards):
+for name, photo, title, subtitle in tile_art:
     for suffix, (footer_y, dim) in {
         "": (255, 255), "-compact": (219, 255), "-bright": (157, 191), "-side": (157, 140)
     }.items():
-        if name.startswith("icarus-") and suffix not in ("", "-side"):
-            continue
-        if name.startswith("icarus-"):
-            size = 184 if suffix else 300
-            alpha = Image.new("L", (size, size))
-            ImageDraw.Draw(alpha).rounded_rectangle((6, 6, size - 7, size - 7), radius=11, fill=255)
-            footer_y = round(size * .68)
-        else:
-            alpha = Image.open(project / "assets/home-tile-masks" / f"apps{suffix}.png")
+        alpha = Image.open(project / "assets/home-tile-masks" / f"apps{suffix}.png")
         left, top, right, bottom = alpha.point(lambda value: 255 if value == 255 else 0).getbbox()
         width = right - left
         art_height = footer_y - top
@@ -346,6 +457,15 @@ for name, photo, title, subtitle in (*tile_art, *icarus_cards):
             pen.rounded_rectangle((x-radius, y-radius*2//3, x+radius, y+radius*2//3),
                                   radius=max(3, radius//4), fill="#de303d")
             pen.polygon(((x-radius//4, y-radius//3), (x+radius//2, y), (x-radius//4, y+radius//3)), fill="#f5e9ee")
+        elif name == "chlamydia":
+            frame = ImageOps.colorize(Image.linear_gradient("L"), "#101820", "#223b49").resize((width, art_height))
+            pen = ImageDraw.Draw(frame)
+            x, y = width // 2, art_height // 2
+            size = min(width, art_height) // 6
+            color = "#a2e3ed"
+            pen.rounded_rectangle((x - 2 * size, y - size, x + 2 * size, y + size),
+                                  radius=size, outline=color, width=max(2, size // 10))
+            pen.line((x, y - size, x, y + size), fill=color, width=max(2, size // 10))
         elif name == "opencloud":
             frame = ImageOps.colorize(Image.linear_gradient("L"), "#161821", "#2b2e39").resize((width, art_height))
             draw = ImageDraw.Draw(frame)
@@ -367,10 +487,9 @@ for name, photo, title, subtitle in (*tile_art, *icarus_cards):
             glyph = ImageOps.contain(apple, (size, size), Image.Resampling.NEAREST)
             frame.paste(glyph, ((width - glyph.width) // 2, (art_height - glyph.height) // 2), glyph)
         else:
-            colors = ("#131827", "#33446a") if name.startswith("icarus-") else ("#101e2c", "#356273")
-            frame = ImageOps.colorize(Image.linear_gradient("L"), *colors).resize((width, art_height))
+            frame = ImageOps.colorize(Image.linear_gradient("L"), "#101e2c", "#356273").resize((width, art_height))
             if name in app_glyphs:
-                size = round(min(width, art_height) * .72) if name.startswith("icarus-") else round(width * .62)
+                size = round(width * .62)
                 glyph = app_glyphs[name].resize((size, size), Image.Resampling.LANCZOS)
                 frame.paste(glyph, ((width - size) // 2, (art_height - size) // 2), glyph)
             elif name == "pin-app":
@@ -420,6 +539,20 @@ for percent in (20, 78):
     draw.rounded_rectangle((209, 292, 430, 298), 3, fill="#333d54")
     draw.rounded_rectangle((209, 292, 209+221*percent//100, 298), 3, fill="#c0c9e3")
     splash.save(explorer / f"loading-{percent}.png", optimize=True)
+
+for role, title in (("shutdown", "Shutting down"), ("reboot", "Restarting")):
+    splash = Image.new("RGB", (640, 480), "#141824")
+    mark = ImageOps.contain(apple, (94, 98), Image.Resampling.NEAREST)
+    splash.paste(mark, ((640 - mark.width) // 2, 130), mark)
+    draw = ImageDraw.Draw(splash)
+    draw.text((320, 261), title, font=tile_font(29, True), fill="#eef2fa", anchor="mm")
+    draw.text((320, 303), "sourappleOS", font=tile_font(16), fill="#a3b0c8", anchor="mm")
+    splash.save(theme / f"640x480/image/{role}.png", optimize=True)
+    (explorer / f"power-{role}-32.raw").write_bytes(splash.tobytes("raw", "BGRX"))
+    rgb565 = array("H", ((r >> 3) << 11 | (g >> 2) << 5 | b >> 3 for r, g, b in splash.getdata()))
+    if sys.byteorder != "little":
+        rgb565.byteswap()
+    (explorer / f"power-{role}-16.raw").write_bytes(rgb565.tobytes())
 
 rng = random.Random(45)
 with wav.open(str(explorer / "shutter.wav"), "wb") as sound:

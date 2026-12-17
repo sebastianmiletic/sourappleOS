@@ -36,6 +36,7 @@ if [ "$(GET_VAR config theme/active)" = sourapple ] && [ ! -s /run/waveos-rom-in
 fi
 
 SOUR_ASSETS=/mnt/mmc/MUOS/theme/sourapple/explorer
+printf '%s\n' "$$" >/run/sourapple-frontend.pid
 if [ "$(GET_VAR config theme/active)" = sourapple ] && [ -r "$SOUR_ASSETS/photos.py" ]; then
     python3 "$SOUR_ASSETS/photos.py" </dev/null >/dev/null 2>&1 &
     python3 "$SOUR_ASSETS/connectivity.py" watch </dev/null >/dev/null 2>&1 &
@@ -124,10 +125,25 @@ if [ -e "$MUOS_STORE_DIR/info/track/playtime_data.json" ] || [ ! -e "$MUOS_STORE
 	ionice -c 3 /opt/muos/script/mux/track.sh migrate &
 fi
 
+if [ -r /opt/sourapple/update.py ] && ! IN_SAFE_MODE; then
+	python3 /opt/sourapple/update.py apply 2>>/run/sourapple-update.log
+	python3 /opt/sourapple/update.py watch 2>>/run/sourapple-update.log </dev/null &
+fi
+
 LOG_INFO "$0" 0 "FRONTEND" "Starting Frontend Launcher"
 
 BOOT_GUARD_CONFIRM_LATER
 WATCHDOG_START
+
+if [ -s /opt/muos/config/sourapple/lock.json ] && [ -r "$SOUR_ASSETS/lockscreen.py" ] &&
+	[ "$(GET_VAR config theme/active)" = sourapple ] && ! IN_SAFE_MODE; then
+	while [ -s /opt/muos/config/sourapple/lock.json ]; do
+		python3 "$SOUR_ASSETS/lockscreen.py" && break
+		LOG_WARN "$0" 0 "SOURAPPLE" "Lock screen could not open; retrying"
+		sleep 1
+	done
+	SAFE_WRITE "launcher" "$ACT_GO"
+fi
 
 
 WAVE_HOME=/mnt/mmc/MUOS/theme/Wave/home/run.sh
@@ -240,6 +256,29 @@ while :; do
 			;;
 
 
+		sourapple-updates | sourapple-update-offer)
+			mugar_browser=/mnt/mmc/MUOS/theme/sourapple/explorer/run.sh
+			[ ! -f "$SAFE_QUIT" ] || unlink "$SAFE_QUIT"
+			if [ -x "$mugar_browser" ]; then
+				"$mugar_browser" updates
+			fi
+			if [ -f /run/sourapple-update-reboot ]; then
+				rm -f /run/sourapple-update-reboot
+				SAFE_WRITE "reboot" "$ACT_GO"
+			elif [ "$ACTION" = sourapple-update-offer ]; then
+				SAFE_WRITE "launcher" "$ACT_GO"
+			else
+				SAFE_WRITE "config" "$ACT_GO"
+			fi
+			;;
+		sourapple-lock-settings)
+			mugar_browser=/mnt/mmc/MUOS/theme/sourapple/explorer/run.sh
+			[ ! -f "$SAFE_QUIT" ] || unlink "$SAFE_QUIT"
+			if [ "$(GET_VAR config theme/active)" = sourapple ] && [ -x "$mugar_browser" ]; then
+				"$mugar_browser" lock-setup
+			fi
+			SAFE_WRITE "config" "$ACT_GO"
+			;;
 		mugar-explore | mugar-search | mugar-favourites | mugar-customize | mugar-sharky | sourapple-apps)
 			mugar_browser=/mnt/mmc/MUOS/theme/sourapple/explorer/run.sh
 			[ ! -f "$SAFE_QUIT" ] || unlink "$SAFE_QUIT"
@@ -324,7 +363,7 @@ while :; do
 			if [ "$(GET_VAR config theme/active)" = sourapple ] && [ -x /opt/muos/frontend/custom/sourapple-muxterm ] && ! IN_SAFE_MODE; then
 				term=/opt/muos/frontend/custom/sourapple-muxterm
 			fi
-			RUN_SOUR_PANEL "Mustard Terminal" "$term"
+			PATH="/opt/sourapple/terminal-bin:$PATH" RUN_SOUR_PANEL "Mustard Terminal" "$term"
 			WAVE_RETURN_AFTER_APP
 			;;
 		reboot) exec /opt/muos/script/mux/quit.sh reboot frontend ;;

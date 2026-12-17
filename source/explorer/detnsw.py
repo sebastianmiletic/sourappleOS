@@ -9,6 +9,7 @@ CONFIG = Path("/opt/muos/config/network/detnsw.eap")
 CERT = Path("/mnt/mmc/MUOS/theme/sourapple/explorer/detnsw-ca.pem")
 PROFILE = Path("/mnt/mmc/MUOS/network/detnsw.ini")
 SERVICE = "/opt/muos/script/init/async/S02network.sh"
+DEFAULT_PROFILE = "[network]\nssid=detnsw\ntype=dhcp\nautoconnect=1\npriority=5\n"
 
 
 def atomic_write(path, contents):
@@ -19,6 +20,10 @@ def atomic_write(path, contents):
 
 
 def main():
+    if sys.argv[1:] == ["--connect-saved"]:
+        if not CONFIG.is_file() or not PROFILE.is_file() or not CERT.is_file():
+            return 1
+        return subprocess.run([SERVICE, "connect", "detnsw"], check=False).returncode
     username = sys.stdin.readline(1025).rstrip("\n")
     password = sys.stdin.readline(1025).rstrip("\n")
     identity = username.strip()
@@ -44,9 +49,10 @@ def main():
     previous = {path: path.read_text() if path.exists() else None for path in (CONFIG, PROFILE)}
     stanza = "network={\n" + "".join(f"\t{key}={value}\n" for key, value in fields.items()) + "}\n"
     PROFILE.parent.mkdir(parents=True, exist_ok=True)
+    CONFIG.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(CONFIG, stanza)
     try:
-        atomic_write(PROFILE, "[network]\nssid=detnsw\ntype=dhcp\nautoconnect=0\npriority=5\n")
+        atomic_write(PROFILE, previous[PROFILE] or DEFAULT_PROFILE)
         if save_only:
             return 0
         result = subprocess.run([SERVICE, "connect", "detnsw"], check=False)

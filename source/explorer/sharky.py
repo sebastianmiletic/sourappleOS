@@ -1,27 +1,36 @@
 """Icarus handheld interface for ESP32 discovery and read-only radio diagnostics."""
 
+import json
 import math
 from pathlib import Path
 from statistics import median
 from textwrap import wrap
 import time
 
+from controller_text import KEYS, ControllerText
 from home_pins import atomic
-from icarus_usb import COMMANDS, Diagnostics
+from icarus_usb import BACKUP_STATUS_COMMAND, CHANNEL_CHOICES, COMMANDS, JOIN_SAVED_WIFI, SSID_INVENTORY, Diagnostics
 
-BG = (10, 12, 16)
-SURFACE = (18, 21, 28)
-FOCUS = (26, 31, 41)
-BORDER = (38, 44, 57)
-TEXT = (230, 234, 242)
-DIM = (138, 147, 166)
-CYAN = (0, 213, 255)
-GREEN = (53, 224, 123)
+BG = (10, 10, 12)
+BORDER = (45, 45, 48)
+TEXT = (235, 235, 238)
+DIM = (158, 158, 164)
+GREEN = (124, 189, 147)
+RED = (222, 116, 121)
+WING = (
+    "#        ",
+    "###      ",
+    " ####    ",
+    "  # ###  ",
+    "   # ### ",
+    "     ####",
+    "       ##",
+    "        #",
+)
 MENU = (
-    ("Recon", "recon"),
-    ("Wi-Fi", "wifi"),
-    ("GPS", "gps"),
+    ("WiFi", "wifi"),
     ("Bluetooth", "bluetooth"),
+    ("GPS", "gps"),
     ("Device", "device"),
     ("Console", "console"),
     ("Help", "help"),
@@ -29,16 +38,60 @@ MENU = (
 )
 TILE_ART = Path(__file__).resolve().parent.parent / "home-slide"
 REDUCED_MOTION = Path("/opt/muos/config/settings/visual/reduce_motion")
-SLIDE_SECONDS = .21
-RECON, WIFI, GPS, BLUETOOTH, DEVICE, CONSOLE, HELP, REBOOT = range(len(MENU))
+SLIDE_SECONDS = .25
+WIFI, BLUETOOTH, GPS, DEVICE, CONSOLE, HELP, REBOOT = range(len(MENU))
 COMMAND_NAMES = tuple(COMMANDS)
 RADIOS = {WIFI: "wifi", BLUETOOTH: "ble"}
-REPORT_DIR = Path("/mnt/mmc/MUOS/diagnostics")
-VISIBLE_ROWS = 7
+VISIBLE_ROWS = 8
+SORT_LABELS = ("Discovery order", "Strongest signal", "Name A–Z")
+EXPORTS = Path("/mnt/mmc/MUOS/diagnostics")
+
+SECTIONS = {
+    WIFI: ("Sniffers", "Scanners", "Wardriving", "Attacks", "General"),
+    BLUETOOTH: ("BLE Sniffers", "Bluetooth Attacks"),
+    DEVICE: ("Device Management", "Storage and Files", "Device Information"),
+}
+
+# Inventory entries only. Execution is controlled separately in icarus_usb.
+UNAVAILABLE = {
+    "General": ("Firmware changes unavailable", ("select", "add", "clearlist", "save", "load", "upload")),
+    "BLE Sniffers": ("Tracking unavailable", ("sniffskim", "findmy", "foxhunt")),
+    "Device Management": ("Not available on this setup", ("brightness", "update", "led")),
+    "Storage and Files": ("Requires SD support and a mounted card", ("backupspiffs", "restorespiffs")),
+    "GPS": ("GPS-enabled firmware and receiver required", ("gpsdata", "gps", "nmea", "gpspoi", "gpstracker", "geofence")),
+    "Console only": ("Unavailable in Icarus", ("csimotion",)),
+}
+
+ATTACK_ENTRIES = {
+    "Attacks": (
+        "Beacon Spam List", "Beacon Spam Random", "Funny SSID Beacon", "Rick Roll Beacon",
+        "Probe Req Flood", "Evil Portal", "Deauth Flood", "AP Clone Spam", "Deauth Targeted",
+        "Karma", "Bad Msg", "Bad Msg Targeted", "Assoc Sleep", "Assoc Targeted",
+    ),
+    "Bluetooth Attacks": (
+        "SourApple", "SwiftPair Spam", "Samsung BLE Spam", "Google BLE Spam",
+        "Flipper BLE Spam", "BLE Spam All", "Spoof AirTag",
+    ),
+}
+WIFI_SCANNERS = ("Ping Scan", "ARP Scan", "Port Scan All", "SSH Scan",
+                 "DNS Scan", "HTTP Scan", "HTTPS Scan", "RDP Scan")
+BLUETOOTH_TOOLS = ("Flipper Sniff", "AirTag Sniff", "AirTag Monitor", "BT Wardrive",
+                   "BT Wardrive Continue", "Detect Card Skimmers", "Bluetooth Analyzer")
 
 
-def page_start(selection, count, visible=VISIBLE_ROWS):
-    return max(0, min(selection - visible // 2, count - visible))
+def reference_rows(section, names):
+    return [(name, "", ("detail", name, (("Category", section),))) for name in names]
+
+
+def unavailable_action(label, reason):
+    return label, reason, ("detail", label, (("Availability", reason),))
+
+
+def unavailable_rows(section):
+    reason, names = UNAVAILABLE.get(section, ("", ()))
+    details = (("Section", section), ("Availability", reason))
+    return [(name, reason, ("detail", name, details)) for name in names]
+
 
 
 def channel_summary(observations):
@@ -50,8 +103,13 @@ def channel_summary(observations):
                  for channel, signals in sorted(readings.items()))
 
 
+def slide_progress(now, started):
+    phase = min(1, max(0, (now - started) / SLIDE_SECONDS))
+    return phase * phase * (3 - 2 * phase)
+
+
 class Sharky:
-    frame_interval = .032
+    frame_interval = 1 / 60
 
     def __init__(self, screen):
         self.screen = screen
@@ -66,28 +124,38 @@ class Sharky:
             self.reduce_motion = False
         self.page = None
         self.scroll = 0
-        self.channels = False
+        self.panels = []
+        self.keyboard = None
+        self.text_target = "command"
+        self.history = []
+        self.history_cursor = 0
+        self.result_filter = {"wifi": "", "ble": ""}
+        self.channel_choice = 0
+        self.sort_mode = 0
         self.notice = ""
         self.command_index = 0
         self.command_picker = False
         self.help_from_console = False
+        self.help_cursor = 0
         self.cursor = 0
         self.detail = None
         self.reboot_confirm = False
         self.return_page = None
+        self.live_results = False
 
     def animating(self):
-        return self.diagnostics.state is not self.last_state or (self.page is None and self.slide_started is not None)
+        return self.diagnostics.state is not self.last_state or (
+            self.page is None and self.slide_started is not None)
 
     def slide_position(self, now):
         if self.slide_started is None:
             return self.slide_target
-        phase = min(1, (now - self.slide_started) / SLIDE_SECONDS)
+        phase = slide_progress(now, self.slide_started)
         if phase == 1:
             self.slide_started = None
             self.slide_target = self.selection
             return self.slide_target
-        return self.slide_target + (self.slide_from - self.slide_target) * (1 - phase) ** 4
+        return self.slide_from + (self.slide_target - self.slide_from) * phase
 
     def move_focus(self, step):
         now = time.monotonic()
@@ -105,6 +173,28 @@ class Sharky:
         state = self.diagnostics.state
         if key == "home" or (key == "back" and self.page is None):
             return False
+        if self.keyboard is not None:
+            if key == "back":
+                self.keyboard = None
+            elif key == "start":
+                value = self.keyboard.value.strip()
+                self.keyboard = None
+                if self.text_target != "command":
+                    self.result_filter[self.text_target] = value
+                    self.cursor = 0
+                elif value:
+                    if self.page == CONSOLE:
+                        self.send_command(value)
+                    else:
+                        self.activate(("command", value))
+                    self.scroll = 0
+            elif key in ("prev_tab", "next_tab") and self.text_target == "command":
+                step = -1 if key == "prev_tab" else 1
+                self.history_cursor = max(0, min(len(self.history), self.history_cursor + step))
+                self.keyboard.value = self.history[self.history_cursor] if self.history_cursor < len(self.history) else ""
+            else:
+                self.keyboard.handle(key)
+            return True
         if self.detail is not None:
             if key in ("back", "select"):
                 self.detail = None
@@ -119,9 +209,19 @@ class Sharky:
             self.page, self.return_page = self.return_page, None
             self.scroll = 0
             return True
+        if key == "back" and self.panels:
+            if self.live_results and self.panels[-1][0] in ("Wi-Fi results", "Probe activity", "Packet Count"):
+                self.diagnostics.stop_scan()
+                self.live_results = False
+            _, self.cursor = self.panels.pop()
+            self.notice = ""
+            return True
         if key in ("start", "back"):
-            self.diagnostics.stop_scan()
+            if state.active_scan or self.live_results:
+                self.diagnostics.stop_scan()
+            self.live_results = False
             self.page = None
+            self.panels.clear()
             self.scroll = 0
             self.notice = ""
             self.reboot_confirm = False
@@ -136,108 +236,257 @@ class Sharky:
                 self.slide_target = self.selection
                 self.scroll = 0
                 self.cursor = 0
-                self.channels = False
+                self.panels.clear()
                 self.notice = ""
         elif key == "native" and self.page == DEVICE:
             self.diagnostics.refresh(step=1)
-        elif key == "edit" and self.page in (CONSOLE, DEVICE):
-            self.export_transcript(state)
         elif self.page not in (CONSOLE, HELP):
             rows = self.menu_rows(state)
             self.cursor = min(self.cursor, len(rows) - 1)
             if key in ("up", "down"):
-                self.cursor = max(0, min(len(rows) - 1, self.cursor + (1 if key == "down" else -1)))
-            elif key == "erase" and self.page == WIFI:
-                self.activate(("channels",))
+                next_cursor = max(0, min(len(rows) - 1, self.cursor + (1 if key == "down" else -1)))
+                self.cursor = next_cursor
+            elif key in ("left", "right") and rows[self.cursor][2][0] == "set_channel":
+                self.channel_choice = (self.channel_choice + (-1 if key == "left" else 1)) % len(CHANNEL_CHOICES)
             elif key == "select":
                 self.activate(rows[self.cursor][2])
         return True
 
-    @staticmethod
-    def observation_rows(mode, observations):
+    def observation_rows(self, mode, observations):
+        query = self.result_filter[mode].casefold()
+        observations = [item for item in observations if query in item.name.casefold() or
+                        (mode == "wifi" and query in item.address.casefold())]
+        if self.sort_mode == 1:
+            observations = sorted(observations, key=lambda item: (-item.rssi, item.name.casefold()))
+        elif self.sort_mode == 2:
+            observations = sorted(observations, key=lambda item: item.name.casefold())
         return [(item.name, f"Ch {item.channel} · {item.rssi} dBm" if mode == "wifi" else f"{item.rssi} dBm",
                  ("observation", mode, item)) for item in observations]
 
     def menu_rows(self, state):
-        mode = RADIOS.get(self.page)
-        if mode:
-            result = state.result(mode)
-            rows = [("Stop discovery" if state.active_scan else "Start discovery", result.status or "Live inventory",
-                     ("scan", mode))]
-            if mode == "wifi":
-                rows.append(("Access points" if self.channels else "Channel analysis", "Observed 2.4 GHz APs", ("channels",)))
-                rows.append(("Current channel", "channel", ("command", "channel")))
-            inventory = "list -a" if mode == "wifi" else "list -b"
-            rows.append(("Firmware inventory", inventory, ("command", inventory)))
-            if self.channels and mode == "wifi":
-                rows.extend((f"Channel {channel}", f"{count} observed APs", ("detail", f"Channel {channel}",
-                             (("Access points", str(count)), ("Strongest", f"{peak} dBm"), ("Median", f"{average:g} dBm"))))
-                            for channel, count, peak, average in channel_summary(result.observations))
-            else:
-                rows.extend(self.observation_rows(mode, result.observations))
-            return rows
-        if self.page == RECON:
-            rows = [("Stop discovery" if state.active_scan else "Start combined discovery",
-                     "Wi-Fi then BLE", ("recon",))]
-            if not state.active_scan:
-                rows.extend((
-                    ("Wi-Fi discovery", "Start an access point scan", ("scan", "wifi")),
-                    ("BLE discovery", "Start a Bluetooth Low Energy scan", ("scan", "ble")),
-                ))
-            rows.append(("Firmware Recon status", "recon status", ("command", "recon status")))
-            rows.extend(self.observation_rows("wifi", state.wifi.observations))
-            rows.extend(self.observation_rows("ble", state.ble.observations))
-            return rows
+        if self.panels:
+            return self.panel_rows(self.panels[-1][0], state)
+        if self.page in SECTIONS:
+            return [({"BLE Sniffers": "Sniffers", "Bluetooth Attacks": "Attacks"}.get(title, title), "", ("panel", title))
+                    for title in SECTIONS[self.page]]
         if self.page == GPS:
-            return [
-                ("GPS status", "Unavailable", ("detail", "GPS status", (("Firmware target", "ESP32 LDDB"),
-                    ("GPS support", "Disabled in the v1.21.1 LDDB build")))),
-                ("GPS data and NMEA", "Unavailable", ("detail", "GPS data and NMEA", (("Requires", "GPS-enabled firmware and receiver"),))),
-                ("POIs and geofences", "Unavailable", ("detail", "POIs and geofences", (("Requires", "GPS-enabled firmware and receiver"),))),
-            ]
-        if self.page == DEVICE:
-            return [
-                ("Firmware information", "info", ("command", "info")),
-                ("Firmware settings", "settings · read only", ("command", "settings")),
-                ("Serial protocol", "protocolinfo --machine", ("command", "protocolinfo --machine <transaction-id>")),
-                ("Serial baud", f"{self.diagnostics.baud} baud", ("baud",)),
-                ("Storage and backups", "SD card state", ("detail", "Storage and backups", (
-                    ("SD card", dict(state.fields).get("SD Card", "Unavailable")),
-                    ("SPIFFS backup and restore", "Require a mounted SD card")))),
-                ("TFT brightness", "Unavailable", ("detail", "TFT brightness", (("ESP32 LDDB target", "No TFT support in this build"),))),
-                *[(label, value, ("detail", label, ((label, value),))) for label, value in state.fields],
-            ]
+            return unavailable_rows("GPS")
         if self.reboot_confirm:
             return [("Cancel", "Return to Reboot", ("cancel_reboot",)), ("Confirm reboot", "Restart the ESP32", ("reboot",))]
         return [("Restart ESP32", "Requires confirmation", ("confirm_reboot",))]
+
+    def panel_rows(self, section, state):
+        mode = RADIOS.get(self.page, "wifi")
+        if section == "Join saved Wi-Fi":
+            return [("Cancel", "Return to WiFi", ("panel_back",)),
+                    ("Connect", "ESP32 may switch networks", ("join_saved_wifi",))]
+        if section in ATTACK_ENTRIES:
+            return reference_rows(section, ATTACK_ENTRIES[section])
+        if section == "SSID inventory":
+            return [("Refresh", state.ssid_status or "Read the ESP32 inventory", ("read_ssids",)),
+                    *((line, "Firmware reply", ("detail", "SSID inventory", (("Reply", line),)))
+                      for line in state.ssid_reply if line.strip())]
+        if section in ("Wi-Fi results", "BLE results"):
+            mode = "wifi" if section == "Wi-Fi results" else "ble"
+            result = state.result(mode)
+            if self.live_results and section == "Wi-Fi results":
+                return self.observation_rows(mode, result.observations) or [("Waiting for access points", result.status or "Listening…", ("notice", "Listening for access points"))]
+            rows = [("Result status", result.status or "Waiting for discovery", ("notice", result.status)),
+                    ("Sort observations", SORT_LABELS[self.sort_mode], ("sort",)),
+                    ("Filter observations", self.result_filter[mode] or "All names", ("filter", mode)),
+                    ("Export filtered results", "JSON · no device addresses", ("export", mode)),
+                    ("Stop scan", "stopscan", ("stop_scan",))]
+            if mode == "wifi":
+                rows.append(("Channel analysis", "Observed access points", ("panel", "Channel analysis")))
+            matches = self.observation_rows(mode, result.observations)
+            rows.extend(matches)
+            if not matches:
+                message = ("No results match the filter" if result.observations else result.status or
+                           ("Scanning…" if state.active_scan else "Start a scan to see observations"))
+                rows.append(("No observations yet", message, ("notice", message)))
+            return rows
+        if section == "Combined results":
+            return [("Wi-Fi results", state.wifi.status, ("panel", "Wi-Fi results")),
+                    ("BLE results", state.ble.status, ("panel", "BLE results")),
+                    ("Stop scan", "stopscan", ("stop_scan",))]
+        if section in ("Probe activity", "Packet Count"):
+            return [(f"Channel {channel:02d}", f"{count} probe reports", ("detail", f"Channel {channel}",
+                     (("Reports", str(count)), ("Channel", str(channel)), ("Event", "Wi-Fi probe request"),
+                      ("Source", "Live ESP32 aggregate")))) for channel, count in state.probe_counts] or [
+                         ("Listening for probe requests", state.probe_status, ("notice", state.probe_status))]
+        if section == "Channel analysis":
+            return [(f"Channel {channel}", f"{count} observed APs", ("detail", f"Channel {channel}", (
+                     ("Access points", str(count)), ("Strongest", f"{peak} dBm"), ("Median", f"{average:g} dBm"))))
+                    for channel, count, peak, average in channel_summary(state.wifi.observations)] or [
+                        ("No channels observed", "Start Wi-Fi discovery first", ("notice", "Start Wi-Fi discovery first"))]
+
+        def run(label, command):
+            return label, command, ("command", command)
+
+        listen = ("Start BLE discovery", "sniffbt", ("scan", "ble"))
+        channel = CHANNEL_CHOICES[self.channel_choice]
+        actions = {
+            "Sniffers": (
+                ("Probe Request Sniff", "Nearby Wi-Fi activity", ("probe",)),
+                ("Beacon Sniff", "Nearby Wi-Fi and hotspots", ("scan", "wifi", "live")),
+                unavailable_action("Deauth Sniff", "Unavailable"),
+                ("Packet Count", "Probe requests by channel", ("probe", "Packet Count")),
+                unavailable_action("Raw Capture", "Unavailable"),
+                unavailable_action("Detect Pine + Pwnagotchi", "Unavailable"),
+                unavailable_action("Detect Multissid", "Unavailable"),
+                ("Scan AP", "Discover access points", ("scan", "wifi")),
+                unavailable_action("Station Sniff", "Unavailable"),
+            ),
+            "Scanners": tuple(unavailable_action(title, "Unavailable") for title in WIFI_SCANNERS),
+            "Wardriving": (
+                unavailable_action("Wardrive", "Location logging unavailable"),
+                unavailable_action("Station Wardrive", "Station tracking unavailable"),
+            ),
+            "General": (run("Current receiver channel", "channel"),
+                        ("Set receiver channel", f"Left / Right · {channel}", ("set_channel", channel)),
+                        ("Access point inventory", "list -a", ("inventory", "wifi")),
+                        ("Saved SSIDs", SSID_INVENTORY, ("read_ssids",)),
+                        ("Join saved Wi-Fi", "Use an ESP32 profile", ("panel", "Join saved Wi-Fi")),
+                        ("Wi-Fi results", state.wifi.status, ("panel", "Wi-Fi results")),
+                        ("Combined discovery", state.recon_status, ("recon",)),
+                        run("Firmware Recon status", "recon status"),
+                        run("Firmware information", "info")),
+            "BLE Sniffers": (("Bluetooth Sniffers", listen[1], listen[2]),
+                             *reference_rows("Bluetooth", BLUETOOTH_TOOLS), ("BLE results", state.ble.status, ("panel", "BLE results")),
+                             ("Observe iBeacons", "sniffbt -t ibeacon", ("scan", "ibeacon")),
+                             ("BLE inventory", "list -b", ("inventory", "ble"))),
+            "Device Management": (run("Firmware settings", "settings"),
+                                  ("Restart ESP32", "Opens confirmation", ("reboot_page",))),
+            "Storage and Files": (run("SD root directory", "ls /"), run("Backup status", "backupstatus"),
+                                  run("Backup status · machine", BACKUP_STATUS_COMMAND),
+                                  ("Read SD diagnostic text", "sdstream · /diagnostics/", ("sd_text",))),
+            "Device Information": (run("Firmware information", "info"),
+                                  run("Serial protocol", "protocolinfo --machine <transaction-id>"),
+                                  ("Refresh USB device", "Identify firmware and hardware", ("refresh",)),
+                                  ("Serial baud", f"{self.diagnostics.baud} baud", ("baud",)),
+                                  ("USB status", state.status, ("detail", "USB status", (("Connection", state.status),))),
+                                  *((label, value, ("detail", label, ((label, value),))) for label, value in state.fields)),
+        }
+        return [*actions.get(section, ()), *unavailable_rows(section)]
+
+    def open_panel(self, title):
+        self.panels.append((title, self.cursor))
+        self.cursor = 0
+
+    def help_rows(self):
+        return [("Firmware help", "Query available diagnostics", ("command", "help")),
+                *((name, summary, ("command", name)) for name, summary in COMMANDS.items() if name != "help"),
+                ("sdstream <file>", "Read text under /diagnostics/", ("sd_text",)),
+                ("packetcount", "Native packet-rate view not exposed", ("detail", "packetcount", (
+                    ("Section", "Wi-Fi / Sniffers"), ("Icarus", "Channel analysis counts observed access points")))),
+                *(row for section, names in ATTACK_ENTRIES.items() for row in reference_rows(section, names)),
+                *(row for section in UNAVAILABLE for row in unavailable_rows(section))]
+
+    def send_command(self, command, **options):
+        self.notice = self.diagnostics.execute(command, **options)
+        if not self.notice and (not self.history or self.history[-1] != command):
+            self.history = [*self.history[-31:], command]
+        self.history_cursor = len(self.history)
+
+    def enter_command(self, value=""):
+        self.text_target = "command"
+        self.history_cursor = len(self.history)
+        self.keyboard = ControllerText(value, keys=(*KEYS[:3], "456789-/. "))
+        self.notice = ""
+
+    def export_results(self, mode, result):
+        observations = [action[2] for _, _, action in self.observation_rows(mode, result.observations)]
+        if not observations:
+            self.notice = "No observations to export"
+            return
+        if self.diagnostics.state.active_scan:
+            self.notice = "Wait for discovery to finish"
+            return
+        name = f"icarus-{mode}-{time.time_ns()}.json"
+        snapshot = {"type": mode, "state": result.status, "observations": [
+            {"name": item.name, "rssi_dbm": item.rssi, "channel": item.channel} for item in observations]}
+        try:
+            atomic(EXPORTS / name, json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n")
+        except OSError as error:
+            self.notice = f"Could not save results: {error.strerror or error}"
+        else:
+            self.notice = "Saved in MUOS/diagnostics"
 
     def activate(self, action):
         kind, *args = action
         self.notice = ""
         state = self.diagnostics.state
-        if kind == "scan":
-            self.diagnostics.toggle_scan(args[0])
-        elif kind == "channels":
-            self.channels = not self.channels
+        if kind == "panel":
+            self.open_panel(args[0])
+        elif kind == "panel_back":
+            _, self.cursor = self.panels.pop()
+        elif kind == "notice":
+            self.notice = args[0]
+        elif kind == "scan":
+            self.send_command({"wifi": "sniffbeacon", "ble": "sniffbt", "ibeacon": "sniffbt -t ibeacon"}[args[0]],
+                              **({"continuous": True} if len(args) > 1 else {}))
+            if not self.notice:
+                self.live_results = len(args) > 1
+                self.open_panel("Wi-Fi results" if args[0] == "wifi" else "BLE results")
+        elif kind == "inventory":
+            self.send_command("list -a" if args[0] == "wifi" else "list -b")
+            if not self.notice:
+                self.open_panel("Wi-Fi results" if args[0] == "wifi" else "BLE results")
+        elif kind == "read_ssids":
+            self.send_command(SSID_INVENTORY)
+            if not self.notice and (not self.panels or self.panels[-1][0] != "SSID inventory"):
+                self.open_panel("SSID inventory")
+        elif kind == "probe":
+            self.send_command("sniffprobe", continuous=True)
+            if not self.notice:
+                self.live_results = True
+                self.open_panel(args[0] if args else "Probe activity")
+        elif kind == "stop_scan":
+            self.notice = self.diagnostics.execute("stopscan")
+        elif kind == "sort":
+            self.sort_mode = (self.sort_mode + 1) % len(SORT_LABELS)
+        elif kind == "filter":
+            self.text_target = args[0]
+            self.keyboard = ControllerText(self.result_filter[self.text_target])
+        elif kind == "sd_text":
+            self.enter_command("sdstream /diagnostics/")
+        elif kind == "export":
+            self.export_results(args[0], state.result(args[0]))
+        elif kind == "refresh":
+            self.diagnostics.refresh()
         elif kind == "baud":
             self.diagnostics.refresh(step=1)
-        elif kind == "command":
-            self.notice = self.diagnostics.execute(args[0])
+        elif kind in ("command", "set_channel", "join_saved_wifi"):
+            if kind == "join_saved_wifi":
+                self.send_command(JOIN_SAVED_WIFI, saved_wifi_confirmed=True)
+                if not self.notice:
+                    _, self.cursor = self.panels.pop()
+            else:
+                command = f"channel -s {args[0]}" if kind == "set_channel" else args[0]
+                self.send_command(command)
             if not self.notice:
-                self.return_page, self.page = self.page, CONSOLE
+                if not self.help_from_console:
+                    self.return_page = self.page
+                self.help_from_console = False
+                self.page = CONSOLE
                 self.scroll = 0
         elif kind == "recon":
-            if state.active_scan:
-                self.diagnostics.stop_scan()
-            else:
-                self.notice = self.diagnostics.start_recon()
+            self.notice = self.diagnostics.start_recon()
+            if not self.notice:
+                self.open_panel("Combined results")
+        elif kind == "reboot_page":
+            self.panels.clear()
+            self.page, self.cursor = REBOOT, 0
         elif kind == "observation":
             mode, item = args
-            readout = state.result(mode)
+            if mode == "wifi" and item.index is not None and not self.live_results:
+                self.activate(("command", f"info -a {item.index}"))
+                return
             self.detail = (item.name, (("Type", "Wi-Fi access point" if mode == "wifi" else "BLE observation"),
                            ("Address", item.address or "Unavailable"), ("Signal", f"{item.rssi} dBm"),
                            ("Channel", str(item.channel) if item.channel is not None else "Unavailable"),
-                           ("Source", "Firmware inventory" if "cache" in readout.status else "Discovery")))
+                           ("Source", "Firmware inventory" if item.index is not None else "Discovery"),
+                           ("Firmware index", str(item.index) if item.index is not None else "Unavailable")))
             self.scroll = 0
         elif kind == "detail":
             self.detail = tuple(args)
@@ -255,29 +504,36 @@ class Sharky:
             if key == "back" and self.help_from_console:
                 self.page, self.help_from_console = CONSOLE, False
                 return True
-            if key == "erase":
-                self.page, self.help_from_console = CONSOLE, False
+            entries = self.help_rows()
+            if key in ("up", "down"):
+                self.help_cursor = min(len(entries) - 1, max(0, self.help_cursor + (-1 if key == "up" else 1)))
                 return True
             if key == "select":
-                self.page, self.command_picker, self.help_from_console = CONSOLE, True, False
+                self.activate(entries[self.help_cursor][2])
                 return True
+            return False
         elif key == "erase":
             self.page, self.help_from_console, self.command_picker = HELP, True, False
             return True
-        if self.page == HELP or self.command_picker:
+        if self.command_picker:
             if key in ("up", "down"):
-                self.command_index = (self.command_index + (-1 if key == "up" else 1)) % len(COMMAND_NAMES)
+                next_index = (self.command_index + (-1 if key == "up" else 1)) % len(COMMAND_NAMES)
+                self.command_index = next_index
                 return True
-            if self.command_picker and key == "back":
+            if key == "back":
                 self.command_picker = False
                 return True
-            if self.command_picker and key == "select":
-                self.notice = self.diagnostics.execute(COMMAND_NAMES[self.command_index])
+            if key == "select":
+                self.send_command(COMMAND_NAMES[self.command_index])
                 self.command_picker = False
                 self.scroll = 0
                 return True
             return False
-        if key == "select":
+        if key == "edit":
+            self.enter_command()
+        elif key == "native":
+            self.notice = self.diagnostics.execute("stopscan")
+        elif key == "select":
             self.command_picker = True
             self.notice = ""
         elif key in ("up", "down"):
@@ -293,130 +549,106 @@ class Sharky:
 
     @classmethod
     def console_view_lines(cls, state):
-        return tuple(part for line in cls.console_lines(state) for part in wrap(line, 62))
+        return tuple(part for line in cls.console_lines(state)
+                     for part in wrap(line, 62, drop_whitespace=False, replace_whitespace=False))
+
+    def draw_list(self, rows, selected):
+        d = self.screen
+        start = min(max(0, selected - VISIBLE_ROWS // 2), max(0, len(rows) - VISIBLE_ROWS))
+        for index, (title, subtitle, *_) in enumerate(rows[start:start + VISIBLE_ROWS], start):
+            y = 73 + (index - start) * 48
+            focused = index == selected
+            if focused:
+                d.rounded(21, y, 598, 43, 10, (43, 44, 54))
+            color = (210, 139, 136) if self.panels and self.panels[-1][0] in ATTACK_ENTRIES else (116, 187, 215)
+            if self.live_results:
+                d.text(">", 30, y + 10, 18, GREEN)
+            else:
+                d.rounded(30, y + 12, 10, 10, 3, color)
+            d.text(title, 52, y + 10, 18, TEXT if focused else DIM, max_width=309)
+            d.text(subtitle, 602, y + 12, 14, DIM, max_width=227, align="right")
+
+    def draw_dots(self, count, selected):
+        first = 320 - (count - 1) * 15 / 2
+        for index in range(count):
+            self.screen.rounded(round(first + 15 * index) - 3, 455, 6, 6, 3,
+                                TEXT if index == selected else (100, 101, 117))
+
+    def draw_tile(self, x, y, label, note, glyph):
+        d = self.screen
+        d.box(x, y, 640, 423, (23, 24, 31))
+        d.image(TILE_ART / f"icarus-{glyph}-glyph.png", x + 254, y + 64, 132, 132)
+        d.text(label, x + 320, y + 216, 36, TEXT, align="center", max_width=592)
+        if note:
+            d.text(note, x + 320, y + 274, 17, DIM, align="center", max_width=560)
 
     def draw_carousel(self):
-        d = self.screen
         position = self.slide_position(time.monotonic())
         first = math.floor(position)
-        slots = range(first - 1, first + 3)
-        for slot in sorted(slots, key=lambda value: -abs(value - position)):
-            offset = slot - position
-            if abs(offset) >= 1.75:
-                continue
-            focus = max(0, 1 - abs(offset))
-            width = round(184 + 116 * focus)
-            art = MENU[slot % len(MENU)][1]
-            suffix = "" if abs(offset) <= .5 else "-side"
-            d.image(TILE_ART / f"icarus-{art}{suffix}.png",
-                    round(320 + 223 * offset - width / 2), 269 - width // 2, width, width)
-        first_dot = 317 - (len(MENU) - 1) * 17 / 2
-        for index in range(len(MENU)):
-            d.rounded(round(first_dot + 17 * index), 430, 6, 6, 3, TEXT if index == self.selection else BORDER)
+        for slot in range(first, math.ceil(position) + 1):
+            label, glyph = MENU[slot % len(MENU)]
+            self.draw_tile(round(640 * (slot - position)), 57, label, "", glyph)
+        for x, direction in ((40, -1), (600, 1)):
+            for offset in range(3):
+                d = self.screen
+                d.draw_line(x + direction * 11, 297 + offset, x - direction * 11, 275 + offset, TEXT)
+                d.draw_line(x + direction * 11, 297 + offset, x - direction * 11, 319 + offset, TEXT)
+        self.draw_dots(len(MENU), self.selection)
 
-    def export_transcript(self, state):
-        if self.page == CONSOLE:
-            path = REPORT_DIR / "icarus-console.txt"
-            lines = self.console_lines(state)
-        else:
-            path = REPORT_DIR / "icarus-device.txt"
-            lines = state.lines + state.activity
-        if not lines:
-            self.notice = "No transcript to save"
-            return
-        try:
-            atomic(path, "\n".join(lines) + "\n")
-            self.notice = f"Saved to MUOS/diagnostics/{path.name}"
-        except OSError:
-            self.notice = "Could not save the transcript"
+    def draw_header(self, title, connected):
+        d = self.screen
+        d.box(0, 0, 640, 57, BG)
+        d.rounded(12, 7, 616, 43, 13, (24, 25, 31))
+        wing_width = len(WING[0])
+        for row, feather in enumerate(WING):
+            for col, pixel in enumerate(feather):
+                if pixel == "#":
+                    d.box(24 + col * 2, 21 + row * 2, 2, 2, TEXT)
+                    d.box(24 + (wing_width * 2 - col) * 2, 21 + row * 2, 2, 2, TEXT)
+        d.text(title, 75, 14, 23, TEXT, max_width=351)
+        status = "ESP-32 connected" if connected else "ESP-32 disconnected"
+        d.text(status, 598, 19, 15, TEXT if connected else DIM, align="right")
+        d.rounded(608, 24, 9, 9, 4, GREEN if connected else RED)
 
     def draw(self):
         d = self.screen
         state = self.last_state = self.diagnostics.state
-        mode = RADIOS.get(self.page)
         d.box(0, 0, 640, 480, BG)
         title = "Icarus" if self.page is None else MENU[self.page][0]
         if self.detail is not None:
             title = self.detail[0]
-        elif mode == "wifi" and self.channels:
-            title = "Wi-Fi channels"
-        d.text(title, 22, 13, 24, TEXT, max_width=469)
-        d.text(f"{self.diagnostics.baud} baud", 617, 19, 16, DIM, align="right")
-        d.draw_line(22, 49, 618, 49, BORDER)
-        d.rounded(22, 61, 596, 47, 10, SURFACE)
-        d.box(37, 81, 8, 8, GREEN if state.fields else DIM)
-        status = state.result(mode).status if mode and state.fields else ""
-        if self.page == CONSOLE and state.fields:
-            status = state.console_status
-        elif self.page == RECON and state.fields:
-            status = state.recon_status
-        d.text(status or state.status, 56, 73, 18, TEXT, max_width=548)
-
+        elif self.panels and self.page not in (CONSOLE, HELP):
+            title = self.panels[-1][0]
+            title = {"BLE Sniffers": "Sniffers", "Bluetooth Attacks": "Attacks"}.get(title, title)
         if self.page is None:
             self.draw_carousel()
         elif self.detail is not None:
             _, rows = self.detail
             for i, (label, value) in enumerate(rows[self.scroll:self.scroll + VISIBLE_ROWS]):
-                y = 122 + i * 41
-                d.rounded(22, y, 596, 36, 7, SURFACE)
-                d.text(label, 36, y + 7, 16, DIM, max_width=194)
-                d.text(value, 238, y + 7, 16, TEXT, max_width=364)
-        elif self.page == HELP or self.command_picker:
-            start = page_start(self.command_index, len(COMMAND_NAMES), 8)
-            for index in range(start, min(start + 8, len(COMMAND_NAMES))):
-                command = COMMAND_NAMES[index]
-                y = 119 + (index - start) * 35
-                if index == self.command_index:
-                    d.rounded(22, y, 596, 32, 7, FOCUS)
-                size = 13 if command.startswith("protocolinfo ") else 15
-                d.text(command, 32, y + (7 if size == 13 else 5), size,
-                       CYAN if index == self.command_index else TEXT, max_width=279)
-                d.text(COMMANDS[command], 320, y + 7, 13, DIM, max_width=286)
-            if self.page == HELP:
-                d.text("GPS and SD functions require hardware this board does not report.", 26, 409, 14, DIM)
-            d.text(f"{self.command_index + 1}/{len(COMMAND_NAMES)}", 617, 454, 14, DIM, align="right")
+                y = 84 + i * 45
+                d.text(label, 24, y + 7, 16, DIM, max_width=194)
+                d.text(value, 238, y + 7, 16, TEXT, max_width=376)
+                d.draw_line(24, y + 41, 616, y + 41, BORDER)
+        elif self.keyboard:
+            self.keyboard.draw(d, "Enter a diagnostic command" if self.text_target == "command" else "Filter observations")
+        elif self.page == HELP:
+            self.draw_list(self.help_rows(), self.help_cursor)
+        elif self.command_picker:
+            self.draw_list(tuple(COMMANDS.items()), self.command_index)
         elif self.page == CONSOLE:
             lines = self.console_view_lines(state)
             end = max(0, len(lines) - self.scroll)
-            if not lines:
-                d.text("Press A to choose a firmware command.", 26, 125, 16, DIM)
+            d.text(state.console_status or "Press A to choose a firmware command.", 24, 74, 15, DIM, max_width=590)
             for index, line in enumerate(lines[max(0, end - 9):end]):
-                d.text(line, 26, 123 + index * 31, 16, CYAN if line.startswith("$ ") else TEXT, max_width=587)
-
+                d.text(line, 24, 109 + index * 34, 16, TEXT, max_width=592)
         else:
             rows = self.menu_rows(state)
             cursor = min(self.cursor, len(rows) - 1)
-            start = page_start(cursor, len(rows))
-            for i, (label, note, _) in enumerate(rows[start:start + VISIBLE_ROWS]):
-                y = 122 + i * 41
-                active = i + start == cursor
-                d.rounded(22, y, 586, 36, 7, FOCUS if active else SURFACE)
-                d.text("›" if active else " ", 31, y + 3, 21, CYAN)
-                d.text(label, 47, y + 7, 16, TEXT, max_width=349)
-                d.text(note, 597, y + 8, 14, CYAN if active else DIM, align="right", max_width=190)
-            if len(rows) > VISIBLE_ROWS:
-                span = 7 * 41 - 5
-                thumb = max(16, span * VISIBLE_ROWS // len(rows))
-                y = 122 + (span - thumb) * start // (len(rows) - VISIBLE_ROWS)
-                d.rounded(614, 122, 4, span, 2, BORDER)
-                d.rounded(614, y, 4, thumb, 2, DIM)
-            d.text(f"{cursor + 1}/{len(rows)}", 617, 454, 14, DIM, align="right")
+            if self.live_results:
+                d.text("LIVE / B to stop", 24, 62, 13, GREEN)
+            self.draw_list(rows, cursor)
 
+        self.draw_header(title, bool(state.fields))
         if self.notice:
-            d.text(self.notice, 22, 425, 14, CYAN, max_width=596)
-        d.draw_line(22, 447, 618, 447, BORDER)
-        if self.detail is not None:
-            hint = "B Back"
-        elif self.page is None:
-            hint = "Left / Right or L1 / R1 Browse    A Open    B Exit"
-        elif self.page == HELP:
-            hint = "D-pad Move    A Open in Console    B Back"
-        elif self.page == CONSOLE and self.command_picker:
-            hint = "D-pad Move    A Send    B Cancel    Y Help"
-        elif self.page == CONSOLE:
-            hint = "D-pad Scroll    A Commands    B Back    X Export    Y Help"
-        else:
-            hint = "D-pad Move    A Select    B Back"
-            if self.page == WIFI:
-                hint += "    Y APs / Channels"
-        d.text(hint, 22, 455, 15, DIM)
+            d.rounded(20, 409, 600, 32, 7, BG)
+            d.text(self.notice, 32, 415, 15, TEXT, max_width=576)

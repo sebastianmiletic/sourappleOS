@@ -80,6 +80,15 @@ class HomeCustomizeTests(unittest.TestCase):
         self.assertIn("header-center 1\n", saved)
         self.assertIn("header-right 8\n", saved)
 
+    def test_each_icon_look_is_selectable_and_persists(self):
+        for style in customize.ICON_LOOKS:
+            editor = self.editor()
+            editor.popup = "Tile style"
+            editor.choice = style
+            editor.handle_popup("select")
+            self.assertTrue(editor.save())
+            self.assertEqual(self.editor().style, style)
+
     def test_old_default_header_and_active_tile_match_home(self):
         (self.home / "layout.txt").write_text(
             "version 2\norder 2 0 1 3 9 5 6 7 8\nwall -\ncolor 152e46\nstyle 2\nfont 2\nheader -1 -1 -1\n"
@@ -101,12 +110,29 @@ class HomeCustomizeTests(unittest.TestCase):
         self.assertEqual(editor.popup, "Header")
         self.assertIn("✓ Wi-Fi signal", editor.popup_entries()[2])
 
+    def test_wallpaper_favourites_survive_and_empty_folder_is_safe(self):
+        name = "wall-Dharmx_abstract-Test.png"
+        (self.home / "wallpapers" / name).touch()
+        editor = self.editor()
+        editor.popup = "Wallpaper"
+        editor.collection = editor.collections().index("Dharmx / Abstract")
+        editor.handle_popup("start")
+        self.assertEqual(editor.grouped_wallpapers()["Favourites"], [name])
+        again = self.editor()
+        again.popup = "Wallpaper"
+        again.collection = again.collections().index("Favourites")
+        again.handle_popup("start")
+        self.assertEqual(again.wall_choices(), [])
+        again.handle_popup("select")
+        again.handle_popup("back")
+        self.assertTrue(again.folder_picker)
+
     def test_wallpaper_filter_preview_cancel_and_apply(self):
         for name in ("wall-JDM-Tokyo.png", "wall-Live-PSP-Glacier.png"):
             (self.home / "wallpapers" / name).touch()
         editor = self.editor()
         editor.popup = "Wallpaper"
-        editor.handle_popup("next_tab")
+        editor.collection = editor.collections().index("Live")
         self.assertEqual(editor.wall_choices(), ["wall-Live-PSP-Glacier.png"])
         editor.handle_popup("erase")
         self.assertTrue(editor.full_preview)

@@ -5,8 +5,9 @@ COLUMNS = len(KEYS[0])
 
 
 class ControllerText:
-    def __init__(self, value=""):
+    def __init__(self, value="", keys=KEYS):
         self.value = value
+        self.keys = keys
         self.row = self.column = 0
         self.uppercase = False
 
@@ -16,11 +17,11 @@ class ControllerText:
         elif key == "right":
             self.column = (self.column + 1) % COLUMNS
         elif key == "up":
-            self.row = (self.row - 1) % len(KEYS)
+            self.row = (self.row - 1) % len(self.keys)
         elif key == "down":
-            self.row = (self.row + 1) % len(KEYS)
+            self.row = (self.row + 1) % len(self.keys)
         elif key == "select" and len(self.value) < 96:
-            letter = KEYS[self.row][self.column]
+            letter = self.keys[self.row][self.column]
             self.value += letter.upper() if self.uppercase else letter
         elif key == "edit":
             self.value = self.value[:-1]
@@ -31,7 +32,7 @@ class ControllerText:
         screen.rounded(16, 63, 608, 350, 12, (18, 23, 34))
         screen.text(title, 35, 79, 22)
         screen.text(self.value[-46:] + "_", 35, 120, 20, max_width=565)
-        for row, letters in enumerate(KEYS):
+        for row, letters in enumerate(self.keys):
             for column, letter in enumerate(letters):
                 x, y = 34 + column * 57, 171 + row * 54
                 focused = (row, column) == (self.row, self.column)

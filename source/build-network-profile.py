@@ -15,7 +15,10 @@ def replace(old, new):
 replace("#include <sys/wait.h>", """#include <sys/wait.h>
 #include <fcntl.h>
 
-static pid_t sour_detnsw_pid;""")
+static pid_t sour_detnsw_pid;
+static int sour_detnsw_username_edited;
+static int sour_detnsw_password_edited;
+static int sour_detnsw(void);""")
 
 replace("int handle_navigate(void) {", "static int handle_navigate(void) {")
 replace("int muxnetprofile_main(void) {", """int sourapple_netprofile_main(void) {
@@ -27,10 +30,25 @@ replace("static void handle_profile_save(void) {", r'''static int sour_detnsw(vo
     return !wired_mode && !strcasecmp(lv_label_get_text(ui_val_identifier_network), "detnsw");
 }
 
+static int sour_detnsw_saved(void) {
+    return file_exist("/mnt/mmc/MUOS/network/detnsw.ini") &&
+           file_exist("/opt/muos/config/network/detnsw.eap");
+}
+
+static void sour_detnsw_show_saved(void) {
+    const char *label = sour_detnsw_saved() ? "Saved" : "";
+    sour_detnsw_username_edited = sour_detnsw_password_edited = 0;
+    explicit_bzero(pending_password, sizeof(pending_password));
+    lv_label_set_text(ui_val_profile_name_network, label);
+    lv_label_set_text(ui_val_password_network, label);
+}
+
 static void sour_detnsw_connect(void) {
     const char *username = lv_label_get_text(ui_val_profile_name_network);
-    if (!*username || !*pending_password) {
-        toast_message("Enter your username and password", tst_wait_s);
+    const int reuse = !sour_detnsw_username_edited && !sour_detnsw_password_edited && sour_detnsw_saved();
+    if (!reuse && (!sour_detnsw_username_edited || !sour_detnsw_password_edited ||
+                   !*username || !*pending_password)) {
+        toast_message("Enter both your username and password", tst_wait_s);
         return;
     }
     if (active_profile_blocks_connect()) {
@@ -48,7 +66,11 @@ static void sour_detnsw_connect(void) {
         if (dup2(credentials[0], STDIN_FILENO) < 0) _exit(127);
         close(credentials[0]);
         unsetenv("LD_PRELOAD");
-        execl("/usr/bin/python3", "python3", "/mnt/mmc/MUOS/theme/sourapple/explorer/detnsw.py", (char *) NULL);
+        const char *script = "/mnt/mmc/MUOS/theme/sourapple/explorer/detnsw.py";
+        if (reuse)
+            execl("/usr/bin/python3", "python3", script, "--connect-saved", (char *) NULL);
+        else
+            execl("/usr/bin/python3", "python3", script, (char *) NULL);
         _exit(127);
     }
     close(credentials[0]);
@@ -57,7 +79,7 @@ static void sour_detnsw_connect(void) {
         toast_message(lang.generic.save_fail, tst_wait_s);
         return;
     }
-    dprintf(credentials[1], "%s\n%s\n", username, pending_password);
+    if (!reuse) dprintf(credentials[1], "%s\n%s\n", username, pending_password);
     close(credentials[1]);
     explicit_bzero(pending_password, sizeof(pending_password));
     lv_label_set_text(ui_val_password_network, "");
@@ -80,16 +102,31 @@ replace("        if (!new_profile || !*new_profile) new_profile = lv_label_get_t
         """        if ((!new_profile || !*new_profile) &&
             strcasecmp(lv_label_get_text(ui_val_identifier_network), "detnsw"))
             new_profile = lv_label_get_text(ui_val_identifier_network);""")
+replace("        lv_label_set_text(ui_val_profile_name_network, new_profile);",
+        """        if (sour_detnsw()) sour_detnsw_username_edited = 1;
+        lv_label_set_text(ui_val_profile_name_network, new_profile ? new_profile : "");""")
+replace('        snprintf(pending_password, sizeof(pending_password), "%s", typed ? typed : "");',
+        '''        if (sour_detnsw()) sour_detnsw_password_edited = 1;
+        snprintf(pending_password, sizeof(pending_password), "%s", typed ? typed : "");''')
+replace('            e_focused == ui_lbl_password_network ? "" : lv_label_get_text(lv_group_get_focused(ui_group_value))',
+        '''            e_focused == ui_lbl_password_network ||
+            (sour_detnsw() && e_focused == ui_lbl_profile_name_network && !sour_detnsw_username_edited)
+                ? "" : lv_label_get_text(lv_group_get_focused(ui_group_value))''')
 replace("static void handle_back(void) {\n    if (fields_modified && !network_saved) {",
         "static void handle_back(void) {\n    if (fields_modified && !network_saved && !sour_detnsw()) {")
+replace("""    if (!lv_obj_has_flag(ui_lbl_nav_x, LV_OBJ_FLAG_HIDDEN)) {
+        play_sound(snd_confirm);
+
+        if (!save_network_config()) {""", """    if (!lv_obj_has_flag(ui_lbl_nav_x, LV_OBJ_FLAG_HIDDEN)) {
+        play_sound(snd_confirm);
+
+        if (!sour_detnsw() && !save_network_config()) {""")
 replace("    restore_network_values();\n    check_connecting_state();",
         """    restore_network_values();
     sour_detnsw_pid = 0;
     if (sour_detnsw()) {
         lv_label_set_text(ui_lbl_profile_name_network, "Username");
-        lv_label_set_text(ui_val_profile_name_network, "");
-        explicit_bzero(pending_password, sizeof(pending_password));
-        lv_label_set_text(ui_val_password_network, "");
+        sour_detnsw_show_saved();
     }
     check_connecting_state();""")
 replace("""static void ui_refresh_task(lv_timer_t *timer __attribute__((unused))) {
@@ -99,6 +136,7 @@ replace("""static void ui_refresh_task(lv_timer_t *timer __attribute__((unused))
         if (waitpid(sour_detnsw_pid, &status, WNOHANG) != sour_detnsw_pid) return;
         sour_detnsw_pid = 0;
         ui_network_locked = 0;
+        sour_detnsw_show_saved();
         if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
             viewing_active_profile = 1;
             network_saved = 1;

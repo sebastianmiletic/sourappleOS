@@ -36,6 +36,7 @@ class Browser:
         self.sort_franchises = False
         self.view_positions = [0, 0]
         self.apps = applications() if mode == "apps" else None
+        self.app_pins = self.pinned_apps() if mode == "apps" else set()
         self.system = self.item = self.key_row = self.key_col = 0
         self.mode = mode
         self.query = ""
@@ -63,6 +64,8 @@ class Browser:
         self.music_focus = 1
         self.status_task = None
         self.status_picker = None
+        self.status_vpn = None
+        self.vpn_visible = False
         self.status_data = 0
         self.previous_cpu = gfx.cpu_sample()
         self.next_refresh = 0
@@ -158,7 +161,10 @@ class Browser:
         folder = next((p for p in path.parents if p.parent.name == "ROMS"), path.parent)
         if folder not in self.art_lookup:
             self.art_lookup[folder] = stock_art(folder)
-        return self.art_lookup[folder].get(clean(stem(path)))
+        artwork = self.art_lookup[folder]
+        if path.name.casefold() == "eboot.pbp":
+            return artwork.get(clean(path.parent.name)) or artwork.get(clean(stem(path)))
+        return artwork.get(clean(stem(path)))
 
     @property
     def groups(self):
@@ -331,6 +337,72 @@ class Browser:
         self.line(title, 406, 345, 205, 17)
         self.line(kind, 406, 377, 205, 15, MUTED)
 
+    @staticmethod
+    def pinned_apps():
+        pins = home_pins.records()
+        order = home_pins.order_values(home_pins.layout(), pins)
+        return {title for title, index in home_pins.BUILTIN_APPS.items() if index in order} | {
+            title for index, (kind, _, title) in pins.items() if kind == "app" and index in order
+        }
+
+    def draw_apps(self):
+        d = self.screen
+        background = (16, 18, 24)
+        header = (25, 28, 37)
+        focus = (51, 59, 78)
+        muted = (158, 166, 183)
+        text = (236, 239, 246)
+        d.box(0, 0, 640, 480, background)
+        d.rounded(12, 7, 616, 43, 13, header)
+        d.text("Applications", 28, 14, 23, text)
+        rows = self.rows()
+        d.text(f"{len(rows)} installed", 610, 19, 15, muted, align="right")
+        if not rows:
+            d.text("No applications installed", 28, 90, 20, muted)
+        visible = 8
+        start = max(0, min(self.item - 3, len(rows) - visible))
+        icons = ROOT.parent / "quick-icons"
+        artwork = ROOT.parent / "home-slide"
+        named = {"Icarus": "fishy", "OpenCloud": "opencloud", "OpenCloud Browser": "opencloud",
+                 "Clamidia": "chlamydia", "SourApple Music": "music", "Photos": "photos",
+                 "YouTube": "pin-youtube"}
+        for row, (title, _, _) in enumerate(rows[start:start + visible]):
+            index = start + row
+            y = 66 + row * 45
+            active = index == self.item
+            if active:
+                d.rounded(20, y, 594, 41, 10, focus)
+            art = named.get(title)
+            if art and self.image(artwork / "looks/icon-only" / (art + "-side.png"), 30, y + 6, 34, 28, cover=True):
+                pass
+            else:
+                glyph = {"Lock Screen": "settings", "File Explorer": "slots", "Archive Manager": "download"}.get(title)
+                if glyph:
+                    self.image(icons / (glyph + ".png"), 34, y + 9, 24, 24)
+                else:
+                    for dx in (0, 10):
+                        for dy in (0, 10):
+                            d.rounded(35 + dx, y + 11 + dy, 7, 7, 2, muted)
+            d.text(title, 76, y + 9, 19, text, max_width=424)
+            if title in self.app_pins:
+                d.text("Pinned", 566, y + 12, 13, muted, align="right")
+            if active:
+                d.draw_line(590, y + 15, 595, y + 20, text)
+                d.draw_line(595, y + 20, 590, y + 25, text)
+        if len(rows) > visible:
+            track_height = visible * 45 - 4
+            thumb = max(24, round(track_height * visible / len(rows)))
+            bar_y = 66 + round((track_height - thumb) * start / (len(rows) - visible))
+            d.rounded(621, 66, 3, track_height, 1, header)
+            d.rounded(621, bar_y, 3, thumb, 1, muted)
+        d.draw_line(20, 436, 620, 436, (47, 52, 66))
+        for x, button, label in ((20, "A", "Open"), (138, "X", "Pin / Unpin"),
+                                 (313, "START", "Native list"), (522, "B", "Home")):
+            width = 54 if button == "START" else 22
+            d.rounded(x, 445, width, 23, 7, header)
+            d.text(button, x + width // 2, 448, 13, text, align="center")
+            d.text(label, x + width + 7, 449, 14, muted)
+
     def rows(self):
         if self.mode == "apps":
             return [(title, "App", path) for title, path in self.apps]
@@ -379,16 +451,15 @@ class Browser:
             self.next_refresh = now + 1
             if self.status_task is None or self.status_task.poll() is not None:
                 self.status_task = subprocess.Popen(["/bin/sh", str(ROOT / "quick-status.sh")])
-        import_module("game-panel").draw_panel(self.screen, 0, self.status_selection, self.status_data, "Explore",
-                                         music_focus=self.music_focus, picker=self.status_picker)
+        import_module("game-panel").draw_panel(self.screen, 2 if self.vpn_visible else 0, self.status_selection,
+                                              self.status_data, "Explore", music_focus=self.music_focus,
+                                              picker=self.status_picker, vpn=self.status_vpn)
 
     def draw(self):
         d = self.screen
         d.box(0, 0, 640, 480, BG)
         if self.mode == "apps":
-            self.screen.text("Applications", 24, 19, 26)
-            self.draw_list(self.rows())
-            self.screen.text("A Open    X Pin to Home    Start Native list    B Home", 24, 449, 15, MUTED)
+            self.draw_apps()
         elif self.mode == "explore":
             self.draw_platform()
         elif self.mode == "search":
@@ -416,6 +487,8 @@ class Browser:
             if self.home_deadline is not None:
                 self.status = not self.status
                 self.status_picker = None
+                self.status_vpn = import_module("game-panel").VpnTab() if self.status else None
+                self.vpn_visible = False
                 self.transition_started = 0
                 self.next_refresh = 0
                 self.home_deadline = None
@@ -429,6 +502,14 @@ class Browser:
                 self.status_picker.handle(key)
             elif key == "back":
                 self.status = False
+                self.status_vpn = None
+                self.vpn_visible = False
+            elif key in ("prev_tab", "next_tab"):
+                self.vpn_visible = not self.vpn_visible
+                if self.vpn_visible:
+                    self.status_vpn.run("status")
+            elif self.vpn_visible:
+                self.status_vpn.handle(key)
             elif key in ("up", "down"):
                 self.status_selection = (self.status_selection + (-1 if key == "up" else 1)) % len(panel.CONTROLS)
             elif key == "select" and (self.status_selection == 0 or self.status_selection >= 4):
@@ -498,6 +579,8 @@ class Browser:
             try:
                 added = home_pins.toggle("app" if kind == "App" else "game", value, title)
                 self.feedback = "Pinned to Home" if added else "Removed from Home"
+                if self.mode == "apps":
+                    self.app_pins = self.pinned_apps()
             except (OSError, ValueError) as error:
                 self.feedback = str(error)
             self.feedback_until = time.monotonic() + 2
@@ -592,9 +675,14 @@ class HomeInput:
                 self.combo = True
 
 def main():
-    screen = gfx.Display()
     mode = sys.argv[1] if len(sys.argv) > 1 else "explore"
-    customization = mode in ("customize", "sharky", "music", "photos", "youtube", "offline")
+    if mode == "clamidia":
+        from clamidia_ui import run_handheld
+        run_handheld(HomeInput())
+        launch(None)
+        return
+    screen = gfx.Display()
+    customization = mode in ("customize", "sharky", "music", "photos", "youtube", "offline", "files", "lock-setup", "updates")
     if mode == "music":
         from music_ui import Music
         app = Music(screen)
@@ -607,6 +695,15 @@ def main():
     elif mode == "offline":
         from offline_tools import OfflineTools
         app = OfflineTools(screen)
+    elif mode == "files":
+        from files_ui import Files
+        app = Files(screen)
+    elif mode == "updates":
+        from updates_ui import Updates
+        app = Updates(screen)
+    elif mode == "lock-setup":
+        from lockscreen import LockSetup
+        app = LockSetup(screen)
     else:
         app = Sharky(screen) if mode == "sharky" else Customize(screen) if customization else Browser(screen, mode)
     controls = {0: "select", 1: "back", 2: "edit", 3: "erase", 4: "native", 5: "home", 6: "start",
@@ -627,6 +724,10 @@ def main():
     delay = time.monotonic()
     dirty = True
     next_frame = 0
+    held = {}
+    repeatable = {"up", "down", "left", "right", "back", "prev_tab", "next_tab"}
+    repeat_delay = .34
+    repeat_interval = .095
     try:
         while running:
             if Path("/run/muos/safe_quit").exists() or os.getppid() == 1:
@@ -642,24 +743,47 @@ def main():
                 if code == 0x100:
                     running = False
                 elif code == 0x200:
+                    if event[12] == 13:
+                        held.clear()
                     dirty = True
                 elif code == 0x653:
                     handle = gfx.controller_open(gfx.I.from_buffer(event, 8).value)
                     if handle:
                         opened.append(handle)
                 else:
-                    key = controls.get(event[12]) if code == 0x651 else None
-                    if code == 0x300:
-                        key = keys.get(gfx.I.from_buffer(event, 20).value)
+                    if code == 0x654:
+                        held.clear()
+                    if code not in (0x651, 0x652, 0x300, 0x301):
+                        continue
+                    controller = code in (0x651, 0x652)
+                    button = event[12] if controller else gfx.I.from_buffer(event, 20).value
+                    source = (controller, gfx.I.from_buffer(event, 8).value, button)
+                    if code in (0x652, 0x301):
+                        held.pop(source, None)
+                        continue
+                    if not controller and event[13]:
+                        continue
+                    key = (controls if controller else keys).get(button)
                     if key == "home" and code == 0x651 and (home_input.fd is not None or os.environ.get("SOURAPPLE_PANEL_OWNER")):
                         continue
-                    if key in ("prev_tab", "next_tab") and mode not in ("music", "customize", "sharky"):
+                    if (key in ("prev_tab", "next_tab") and mode not in ("music", "customize", "sharky", "files")
+                            and (customization or not app.status)):
                         continue
                     if key:
+                        if key in repeatable and mode != "lock-setup":
+                            held[source] = (key, time.monotonic() + repeat_delay)
                         running = app.handle(key)
                         dirty = True
                         if not running:
                             break
+            now = time.monotonic()
+            for source, (key, when) in tuple(held.items()):
+                if not running:
+                    break
+                if now >= when:
+                    running = app.handle(key)
+                    held[source] = (key, now + repeat_interval)
+                    dirty = True
             if dirty or (customization and app.animating() and time.monotonic() >= next_frame) or (not customization and (
                 (app.status and time.monotonic() >= app.next_refresh) or (app.feedback and time.monotonic() >= app.feedback_until)
                 or (app.transition_started and time.monotonic() - app.transition_started <= .2)
@@ -671,7 +795,8 @@ def main():
                 elif app.feedback and time.monotonic() >= app.feedback_until:
                     app.feedback = ""
                 dirty = False
-            time.sleep(max(0, delay + .025 - time.monotonic()))
+            interval = app.frame_interval if mode == "sharky" and app.animating() else .025
+            time.sleep(max(0, delay + interval - time.monotonic()))
             delay = time.monotonic()
     finally:
         if mode in ("sharky", "youtube"):

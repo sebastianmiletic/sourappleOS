@@ -34,7 +34,8 @@ def bluetooth_devices(category):
 
 
 def wifi_options():
-    current = re.search(r"^ssid=(.*)$", command("wpa_cli", "-i", "wlan0", "status"), re.M)
+    status = command("wpa_cli", "-i", "wlan0", "status")
+    current = re.search(r"^ssid=(.*)$", status, re.M) if "wpa_state=COMPLETED" in status.splitlines() else None
     ssid = current[1] if current else ""
     profiles = []
     for path in sorted(PROFILES.glob("*.ini")):
@@ -48,7 +49,10 @@ def wifi_options():
             profiles.append(("profile:" + path.stem, name, "Connected" if name == ssid else "Saved"))
     if ssid and not any(item[1] == ssid for item in profiles):
         profiles.append(("current", ssid, "Connected"))
-    return sorted(profiles, key=lambda entry: entry[2] != "Connected")
+    profiles.sort(key=lambda entry: entry[2] != "Connected")
+    if ssid:
+        profiles.insert(1, ("disconnect", "Disconnect Wi-Fi", "Keep Bluetooth on"))
+    return profiles
 
 
 def listening_device(address):
@@ -112,6 +116,37 @@ def pipewire_nodes():
         return []
 
 
+def node_props(node):
+    return node.get("info", {}).get("props", {})
+
+
+def bluetooth_sink(nodes, address):
+    prefix = "bluez_output." + address.replace(":", "_").lower()
+    sinks = [node for node in nodes if node_props(node).get("media.class") == "Audio/Sink"
+             and node_props(node).get("node.name", "").lower().startswith(prefix)]
+    return next((node for node in sinks if "a2dp" in node_props(node).get("api.bluez5.profile", "")),
+                sinks[0] if sinks else None)
+
+
+def move_speaker_streams(nodes, sink):
+    sinks = {node["id"] for node in nodes if node_props(node).get("media.class") == "Audio/Sink"
+             and node_props(node).get("node.name", "").startswith("alsa_output.")}
+    streams = {node["id"] for node in nodes if node_props(node).get("media.class") == "Stream/Output/Audio"}
+    linked = {link["info"]["output-node-id"] for link in nodes if link.get("type") == "PipeWire:Interface:Link"
+              and link.get("info", {}).get("input-node-id") in sinks}
+    target = node_props(sink).get("object.serial")
+    if target is not None:
+        for stream in sorted(streams & linked):
+            command("pw-metadata", "-n", "default", str(stream), "target.object", str(target), "Spa:Id")
+
+
+def keep_audio_route(nodes, sink):
+    name = node_props(sink)["node.name"]
+    if f'node.name = "{name}"' not in command("wpctl", "inspect", "@DEFAULT_AUDIO_SINK@"):
+        command("wpctl", "set-default", str(sink["id"]))
+    move_speaker_streams(nodes, sink)
+
+
 def route_headphones(address):
     token = address.replace(":", "_").lower()
     # AirPods 4 ANC can show an active SBC stream while producing no sound.
@@ -130,13 +165,15 @@ def route_headphones(address):
                 command("wpctl", "set-profile", str(card["id"]), str(supported["a2dp-sink-sbc_xq"]))
                 time.sleep(.45)
                 continue
-        for node in nodes:
-            props = node.get("info", {}).get("props", {})
-            name = props.get("node.name", "")
-            if props.get("media.class") == "Audio/Sink" and name.startswith("bluez_output.") and token in name.lower():
-                command("wpctl", "set-default", str(node["id"]))
-                time.sleep(.12)
-                return f"bluez_output.{token}" in command("wpctl", "inspect", "@DEFAULT_AUDIO_SINK@").lower()
+        if active and not any(name.startswith("a2dp") for name in active) and "a2dp-sink" in supported:
+            command("wpctl", "set-profile", str(card["id"]), str(supported["a2dp-sink"]))
+            time.sleep(.45)
+            continue
+        sink = bluetooth_sink(nodes, address)
+        if sink is not None:
+            keep_audio_route(nodes, sink)
+            time.sleep(.12)
+            return f"bluez_output.{token}" in command("wpctl", "inspect", "@DEFAULT_AUDIO_SINK@").lower()
         if attempt in (0, 3) and "a2dp-sink" in supported:
             command("wpctl", "set-profile", str(card["id"]), str(supported["a2dp-sink"]))
         time.sleep(.35)
@@ -170,12 +207,18 @@ def select_row(kind, key):
     if not entry or entry[0] in ("current", "settings"):
         return
     if kind == "wifi":
-        if entry[2] != "Connected":
+        if key == "disconnect":
+            command(NETWORK, "disconnect", timeout=15)
+        elif entry[2] != "Connected":
             command(NETWORK, "connect", entry[0].split(":", 1)[1], timeout=45)
     elif entry[2] == "Connected":
         command("bluetoothctl", "--timeout", "8", "disconnect", key, timeout=10)
     else:
         command("bluetoothctl", "--timeout", "10", "connect", key, timeout=12)
+        if key not in bluetooth_devices("Connected"):
+            store_rows(kind, [(address, label, "Couldn't connect" if address == key else status)
+                              for address, label, status in options(kind, listening=False)])
+            return
         if audio_device(key):
             route_headphones(key)
     store_rows(kind)
@@ -188,14 +231,40 @@ def monitor_audio():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
-        routed = set()
+        known_audio = {}
+        active = None
+        retry_at = 0
+        refresh_at = 0
         while True:
             connected = set(bluetooth_devices("Connected"))
-            routed &= connected
-            for address in connected - routed:
-                if not audio_device(address) or route_headphones(address):
-                    routed.add(address)
-            time.sleep(4)
+            now = time.monotonic()
+            for address in known_audio.keys() - connected:
+                del known_audio[address]
+            if now >= refresh_at:
+                known_audio = {address: True for address, is_audio in known_audio.items() if is_audio}
+                refresh_at = now + 15
+            for address in connected - known_audio.keys():
+                known_audio[address] = audio_device(address)
+            headphones = {address for address, is_audio in known_audio.items() if is_audio}
+            if headphones:
+                nodes = pipewire_nodes()
+                preference = command("wpctl", "inspect", "@DEFAULT_AUDIO_SINK@").lower()
+                current = next((addr for addr in sorted(headphones)
+                                if "bluez_output." + addr.replace(":", "_").lower() in preference), None)
+                selected = current or (active if active in headphones else min(headphones))
+                sink = bluetooth_sink(nodes, selected)
+                if selected != active:
+                    active = selected
+                    retry_at = 0
+                    route_headphones(selected)
+                elif sink is not None:
+                    keep_audio_route(nodes, sink)
+                elif now >= retry_at:
+                    route_headphones(selected)
+                    retry_at = time.monotonic() + 8
+            else:
+                active = None
+            time.sleep(2 if headphones else 4)
 
 
 def volume_picker(action, key=None, group=None):

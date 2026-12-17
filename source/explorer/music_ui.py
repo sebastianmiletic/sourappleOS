@@ -1,25 +1,25 @@
 """Controller-first interface for local and downloadable music."""
 from pathlib import Path
 import re
-from importlib import import_module
 import queue
 import threading
 import time
 
 import music_store as store
 
-BG = (10, 14, 13)
-SURFACE = (19, 25, 22)
-FOCUS = (34, 48, 40)
-LINE = (44, 57, 49)
-ACCENT = (179, 240, 181)
-TEXT = (249, 249, 248)
-MUTED = (180, 183, 179)
+BG = (13, 17, 18)
+SURFACE = (21, 27, 28)
+FOCUS = (37, 53, 48)
+LINE = (41, 51, 50)
+ACCENT = (181, 233, 203)
+TEXT = (239, 244, 241)
+MUTED = (164, 181, 175)
 INK = (14, 20, 14)
 APP_ROOT = Path(__file__).resolve().parent
 ICONS = APP_ROOT.parent / "quick-icons"
 KEYS = ("1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm .'")
 TABS = ("Home", "Download", "Library")
+TAB_ICONS = ("home", "download", "playlist")
 TRANSPORT = ("previous", "music", "next")
 FILTERS = ("All sources", "MP3Juices", "Openverse", "Apple previews")
 
@@ -42,6 +42,10 @@ class Music:
         self.downloads = {}
         self.bytes = (0, 0)
         self.refresh = 0
+        self.active = {}
+        self.playback_tick = (0, 0)
+        self.local_rows = {}
+        self.playlists = store.playlists()
         self.queue_files = []
         self.now_playing = False
         self.transport_focus = 1
@@ -58,7 +62,18 @@ class Music:
             self.downloads = store.downloaded_files()
 
     def animating(self):
-        return time.monotonic() >= self.refresh or not self.events.empty()
+        if not self.events.empty():
+            return True
+        now = time.monotonic()
+        if now < self.refresh:
+            return False
+        self.refresh = now + .75
+        active = store.current()
+        tick = store.playback_position(active, now)
+        if self.active == active and self.playback_tick == tick:
+            return False
+        self.active, self.playback_tick = active, tick
+        return True
 
     def start_job(self, operation, argument):
         if self.job and self.job.is_alive():
@@ -89,9 +104,9 @@ class Music:
     def rows(self):
         if self.pick_playlist:
             return [("New playlist", "Create a playlist for the selected song", "new"),
-                    *((name, f"{len(tracks)} tracks", name) for name, tracks in store.playlists().items())]
+                    *((name, f"{len(tracks)} tracks", name) for name, tracks in self.playlists.items())]
         if self.tab == 0:
-            playlists = list(store.playlists().items())[:2]
+            playlists = list(self.playlists.items())[:2]
             return [("Find music", "Search and download", "search"),
                     ("Now Playing", "Open the music player", "music"),
                     *((name, self.track_count(len(entries)), ("playlist", name)) for name, entries in playlists),
@@ -103,7 +118,7 @@ class Music:
                     *(self.local_row(path) for path in self.local_results
                       if self.source_filter == 0 and path not in provider_files),
                     *((track["title"], self.track_detail(track), track) for track in matches)]
-        lists = store.playlists()
+        lists = self.playlists
         tracks = self.queue_files
         if self.playlist:
             result = []
@@ -125,10 +140,12 @@ class Music:
     def track_count(count):
         return f"{count} {'song' if count == 1 else 'songs'}"
 
-    @staticmethod
-    def local_row(path):
-        info = store.track_metadata(path)
-        return (info.get("title") or path.stem.split(" [")[0], info.get("artist") or "On this device", path)
+    def local_row(self, path):
+        if path not in self.local_rows:
+            info = store.track_metadata(path)
+            self.local_rows[path] = (info.get("title") or path.stem.split(" [")[0],
+                                     info.get("artist") or "On this device", path)
+        return self.local_rows[path]
 
     def local_copy(self, track):
         def key(value):
@@ -226,6 +243,7 @@ class Music:
                     self.start_job("search", self.query)
                 elif purpose == "playlist" and self.text.strip():
                     store.save_playlist(self.text, self.pending_track)
+                    self.playlists = store.playlists()
                     self.pending_track = None
                     self.pick_playlist = False
                     self.index = 0
@@ -276,6 +294,7 @@ class Music:
         if key == "select":
             if self.pick_playlist and value != "new":
                 store.save_playlist(value, self.pending_track)
+                self.playlists = store.playlists()
                 self.pending_track = None
                 self.pick_playlist = False
                 self.index = 0
@@ -319,6 +338,7 @@ class Music:
                 self.active_download = None
                 self.downloads = store.downloaded_files()
                 self.queue_files = store.audio_files()
+                self.local_rows.clear()
                 self.message = "Downloaded to Library"
             elif kind == "preview":
                 self.message = ""
@@ -330,29 +350,20 @@ class Music:
                 self.bytes = (0, 0)
                 self.active_download = None
                 self.message = data
-        self.refresh = time.monotonic() + .75
+        now = time.monotonic()
+        self.refresh = now + .75
+        self.active = active = store.current()
+        self.playback_tick = store.playback_position(active, now)
         d = self.screen
         d.box(0, 0, 640, 480, BG)
         if self.now_playing:
-            self.draw_player(store.current())
+            self.draw_player(active)
             return
-        rounded = import_module("game-panel").rounded
-        d.image(APP_ROOT / "music-mark.png", 25, 16, 25, 25)
-        d.text("SourApple Music", 58, 14, 24, TEXT)
-        d.text("L1 / R1", 615, 21, 14, MUTED, align="right")
-        d.box(24, 97, 592, 1, LINE)
-        for index, tab in enumerate(TABS):
-            x = 24 + index * 133
-            selected = index == self.tab
-            if selected:
-                rounded(d, x, 55, 125, 34, 8, FOCUS)
-            d.image(ICONS / ("home.png", "download.png", "playlist.png")[index], x + 10, 63, 19, 19)
-            d.text(tab, x + 38, 62, 16, ACCENT if selected else MUTED)
+        self.draw_header()
         if self.keyboard:
             self.draw_keyboard()
             return
 
-        active = store.current()
         rows = self.rows()
         self.index = min(self.index, max(0, len(rows) - 1))
         if self.pick_playlist or self.playlist:
@@ -367,7 +378,7 @@ class Music:
         d.text(detail, 612, 116, 14, MUTED, align="right")
         top = max(0, min(self.index - 2, len(rows) - 5))
         for index, item in enumerate(rows[top:top + 5], top):
-            self.draw_row(item, 147 + (index - top) * 45, index == self.index, rounded)
+            self.draw_row(item, 147 + (index - top) * 45, index == self.index)
         if self.tab == 1 and len(rows) == 1 and not self.message:
             d.text("Search by song title or artist." if not self.query else "No tracks from this source.",
                    29, 215, 17, MUTED)
@@ -377,9 +388,31 @@ class Music:
         if len(rows) > 5:
             height = max(18, 214 * 5 // len(rows))
             d.box(617, 152 + round((214 - height) * top / (len(rows) - 5)), 2, height, ACCENT)
-        self.draw_dock(active, rounded)
+        self.draw_dock(active)
 
-    def draw_row(self, item, y, focused, rounded):
+    def draw_header(self):
+        d = self.screen
+        d.image(APP_ROOT / "music-mark.png", 25, 15, 25, 25)
+        d.text("SourApple Music", 59, 14, 23, TEXT)
+        width, gap = 132, 8
+        left = (640 - len(TABS) * width - (len(TABS) - 1) * gap) // 2
+        right = 640 - left
+        for x, shoulder in ((left - 38, "L1"), (right + 10, "R1")):
+            d.rounded(x, 60, 28, 23, 5, SURFACE)
+            d.text(shoulder, x + 14, 62, 13, MUTED, align="center")
+        for index, (label, icon) in enumerate(zip(TABS, TAB_ICONS)):
+            x = left + index * (width + gap)
+            selected = index == self.tab
+            d.rounded(x, 54, width, 36, 8, FOCUS if selected else SURFACE)
+            content = 25 + d.text_width_for(label, 16)
+            icon_x = x + (width - content) // 2
+            d.image(ICONS / f"{icon}.png", icon_x, 63, 18, 18)
+            d.text(label, icon_x + 25, 61, 16, ACCENT if selected else MUTED)
+            if selected:
+                d.box(x + 45, 87, 42, 2, ACCENT)
+        d.box(24, 100, 592, 1, LINE)
+
+    def draw_row(self, item, y, focused):
         title, detail, value = item
         d = self.screen
         if value in ("search", "music", "new"):
@@ -389,10 +422,10 @@ class Music:
         else:
             glyph = "song"
         if focused:
-            rounded(d, 24, y, 586, 42, 8, FOCUS)
+            d.rounded(24, y, 586, 42, 8, FOCUS)
         else:
             d.box(74, y + 42, 532, 1, LINE)
-        rounded(d, 32, y + 5, 32, 32, 7, (52, 72, 60) if focused else SURFACE)
+        d.rounded(32, y + 5, 32, 32, 7, (51, 73, 63) if focused else SURFACE)
         d.image(ICONS / f"{glyph}.png", 39, y + 12, 18, 18)
         action = self.row_action(value)
         show = focused or action in ("Downloaded", "Downloading…")
@@ -402,12 +435,12 @@ class Music:
         if show:
             d.text(action if self.tab == 1 else "A", 597, y + 10, 14, ACCENT, align="right")
 
-    def draw_dock(self, state, rounded):
+    def draw_dock(self, state):
         d = self.screen
         filename = state.get("filename")
         if filename != self.cover_track:
             self.request_cover(filename)
-        rounded(d, 24, 384, 592, 53, 9, SURFACE)
+        d.rounded(24, 384, 592, 53, 9, SURFACE)
         size, total = self.bytes
         elapsed, duration = store.playback_position(state)
         progress = size / total if total else elapsed / duration if duration else 0
@@ -416,7 +449,7 @@ class Music:
         if self.cover:
             d.image(self.cover, 33, 391, 38, 38)
         else:
-            rounded(d, 33, 391, 38, 38, 7, FOCUS)
+            d.rounded(33, 391, 38, 38, 7, FOCUS)
             d.image(ICONS / "song.png", 42, 400, 20, 20)
         title = store.track_title(state) if state else "Nothing playing"
         playing = state and not state.get("paused")
@@ -447,28 +480,27 @@ class Music:
 
     def draw_player(self, active):
         d = self.screen
-        rounded = import_module("game-panel").rounded
         filename = active.get("filename")
         if filename != self.cover_track:
             self.request_cover(filename)
-        rounded(d, 22, 14, 89, 34, 8, FOCUS if self.transport_focus == -1 else SURFACE)
+        d.rounded(22, 14, 89, 34, 8, FOCUS if self.transport_focus == -1 else SURFACE)
         d.text("‹  Back", 34, 21, 16, ACCENT if self.transport_focus == -1 else TEXT)
         d.text("Now Playing", 320, 22, 15, MUTED, align="center")
         d.image(APP_ROOT / "music-mark.png", 591, 16, 25, 25)
         if self.cover:
             d.image(self.cover, 220, 60, 200, 200)
         else:
-            rounded(d, 220, 60, 200, 200, 10, (24, 31, 26))
+            d.rounded(220, 60, 200, 200, 10, SURFACE)
             d.image(APP_ROOT / "music-mark.png", 276, 116, 88, 88)
         title = store.track_title(active) if active else "Nothing playing"
         d.text(title, 320, 271, 23, TEXT, align="center", max_width=540)
         if subtitle := active.get("artist") or ("Apple preview" if active.get("preview") else ""):
             d.text(subtitle, 320, 301, 15, MUTED, align="center", max_width=540)
         elapsed, duration = store.playback_position(active)
-        rounded(d, 108, 330, 424, 5, 2, LINE)
+        d.rounded(108, 330, 424, 5, 2, LINE)
         fill = min(424, round(424 * elapsed / duration)) if duration else 0
         if fill:
-            rounded(d, 108, 330, fill, 5, min(2, fill // 2), ACCENT)
+            d.rounded(108, 330, fill, 5, min(2, fill // 2), ACCENT)
         d.text(f"{elapsed // 60}:{elapsed % 60:02}", 108, 342, 14, MUTED)
         d.text(f"{duration // 60}:{duration % 60:02}", 532, 342, 14, MUTED, align="right")
         playing = active and not active.get("paused")
@@ -477,7 +509,7 @@ class Music:
             selected = index == self.transport_focus
             size = 52 if index == 1 else 43
             top = 377 + (52 - size) // 2
-            rounded(d, x - size // 2, top, size, size, 10, FOCUS if selected else SURFACE)
+            d.rounded(x - size // 2, top, size, size, 10, FOCUS if selected else SURFACE)
             if selected:
                 d.box(x - 8, top + size - 5, 16, 2, ACCENT)
             d.image(ICONS / f"{icon}.png", x - 13, top + (size - 26) // 2, 26, 26)

@@ -232,6 +232,80 @@ if hotkey.is_file():
                 fi""", 1)
         update(hotkey, original)
 
+if hotkey.is_file():
+    original = hotkey.read_text()
+    saver_check = 'if [ -e /run/sourapple-manual-saver ]; then'
+    wake_check = ('if [ -e /run/sourapple-manual-saver ] || '
+                  '{ [ "$(GET_VAR config theme/active)" = sourapple ] && [ -e "$IS_IDLE" ]; }; then')
+    update(hotkey, original.replace(saver_check, wake_check, 1))
+
+# The screensaver only dims the display. Sleep resumes through suspend.sh.
+display_script = Path("/opt/muos/script/var/display.sh")
+if display_script.is_file():
+    original = display_script.read_text()
+    anchor = "DISPLAY_ACTIVE() {\n"
+    if "SOURAPPLE_LOCK_WAKE() {" not in original and original.count(anchor) == 1:
+        lock_hook = '''SOURAPPLE_LOCK_WAKE() {
+    [ -s /opt/muos/config/sourapple/lock.json ] || return 0
+    [ "$(GET_VAR config theme/active)" = sourapple ] || return 0
+    [ -r /mnt/mmc/MUOS/theme/sourapple/explorer/lockscreen.py ] || return 0
+    if command -v IN_SAFE_MODE >/dev/null 2>&1 && IN_SAFE_MODE; then return 0; fi
+    SOUR_LOCK_PID=
+    [ ! -r /run/sourapple-lock.ready ] || SOUR_LOCK_PID=$(cat /run/sourapple-lock.ready)
+    if [ -n "$SOUR_LOCK_PID" ] && kill -0 "$SOUR_LOCK_PID" 2>/dev/null; then return 0; fi
+    rm -f /run/sourapple-lock.ready
+    setsid -f /usr/bin/python3 /mnt/mmc/MUOS/theme/sourapple/explorer/lockscreen.py --wake \\
+        </dev/null >/run/sourapple-lock.log 2>&1
+    SOUR_LOCK_WAIT=0
+    while [ ! -e /run/sourapple-lock.ready ] && [ "$SOUR_LOCK_WAIT" -lt 30 ]; do
+        sleep .05
+        SOUR_LOCK_WAIT=$((SOUR_LOCK_WAIT + 1))
+    done
+}
+
+'''
+        original = original.replace(anchor, lock_hook + anchor, 1)
+    original = original.replace(anchor + '\t[ ! -e "$IS_IDLE" ] || SOURAPPLE_LOCK_WAKE\n', anchor, 1)
+    update(display_script, original)
+suspend_script = Path("/opt/muos/script/system/suspend.sh")
+if suspend_script.is_file():
+    original = suspend_script.read_text()
+    anchor = '\tE_BRIGHT="$DEFAULT_BRIGHTNESS"\n'
+    if "&& SOURAPPLE_LOCK_WAKE\n" not in original and original.count(anchor) == 1:
+        update(suspend_script, original.replace(anchor,
+               "\tcommand -v SOURAPPLE_LOCK_WAKE >/dev/null 2>&1 && SOURAPPLE_LOCK_WAKE\n" + anchor, 1))
+
+# Keep the shared Realtek radio awake at Bluetooth startup, including on boot
+# and resume without Wi-Fi. The stock Wi-Fi keepalive only does this online.
+bluetooth_init = Path("/opt/muos/script/init/S75bluetooth.sh")
+if bluetooth_init.is_file():
+    original = bluetooth_init.read_text()
+    anchor = '\t\t\trfkill unblock bluetooth 2>/dev/null\n'
+    if "# SourApple offline Bluetooth" not in original and original.count(anchor) == 1:
+        update(bluetooth_init, original.replace(anchor, '''			# SourApple offline Bluetooth
+			case "$BOARD_NAME:$NET_NAME" in
+				rg35xx-pro:8821cs)
+					RADIO_POWER=/sys/module/8821cs/parameters/rtw_power_mgnt
+					[ ! -w "$RADIO_POWER" ] || printf '0\\n' >"$RADIO_POWER"
+					;;
+			esac
+''' + anchor, 1))
+
+# The RG35XX Pro's stock splash tool can fail to flush the shutdown frame.
+halt = Path("/opt/muos/script/system/halt.sh")
+if halt.is_file():
+    original = halt.read_text()
+    anchor = "DRAW_SPLASH() {\n"
+    if "# SourApple power artwork" not in original and original.count(anchor) == 1:
+        hook = '''\t# SourApple power artwork
+\tif [ "$(GET_VAR config theme/active)" = sourapple ] &&
+\t\t[ "$(GET_VAR device board/name)" = rg35xx-pro ] &&
+\t\t/usr/bin/python3 /mnt/mmc/MUOS/theme/sourapple/explorer/power_splash.py "$SPLASH_ROLE"; then
+\t\treturn 0
+\tfi
+'''
+        update(halt, original.replace(anchor, anchor + hook, 1))
+
 # muOS runs WirePlumber as a system service without a logind session.
 for bluez_conf in (
     Path("/opt/muos/share/conf/rootfs/bluetooth.lua"),
@@ -307,6 +381,27 @@ def set_ini_values(contents, section, values):
     return contents[:start] + existing + contents[end:]
 
 
+def configure_bluetooth_policy():
+    bluetooth_config = Path("/opt/muos/share/conf/bluetooth.conf")
+    if bluetooth_config.is_file():
+        update(bluetooth_config, set_ini_values(bluetooth_config.read_text(), "Policy", {
+            "ReconnectAttempts": "4",
+            "ReconnectIntervals": "1,2,4,8",
+        }))
+
+    monitor = Path("/opt/muos/script/mux/bt_monitor.sh")
+    if monitor.is_file():
+        contents = monitor.read_text()
+        reset = '\tIS_AUDIO_DEVICE "$MAC" && "$SCRIPT_DIR/audio_sink.sh" set-builtin >/dev/null 2>&1 &'
+        guard = '\tif [ "$(cat /opt/muos/config/theme/active 2>/dev/null)" != sourapple ]; then\n'
+        if "# SourApple Bluetooth route recovery" not in contents and reset in contents:
+            update(monitor, contents.replace(reset, '\t# SourApple Bluetooth route recovery\n' + guard +
+                                             '\t' + reset + '\n\tfi', 1))
+
+
+configure_bluetooth_policy()
+
+
 # US and European releases share the same performance settings. Keep other
 # per-game settings and memory-stick data intact.
 if psp_controls.parent.is_dir():
@@ -329,6 +424,35 @@ if psp_controls.parent.is_dir():
             "AnisotropyLevel": "0",
         })
         update(profile, contents)
+
+# Keep muOS's service lifecycle while using the handset's local Wi-Fi link status.
+keepalive = Path("/opt/muos/script/web/keepalive.sh")
+if keepalive.is_file():
+    original = keepalive.read_text()
+    if "# SourApple Wi-Fi link monitor" not in original and original.startswith("#!/bin/sh\n"):
+        hook = """# SourApple Wi-Fi link monitor
+. /opt/muos/script/var/config.sh
+if [ "$(GET_VAR device board/name)" = rg35xx-pro ] &&
+   [ -x /mnt/mmc/MUOS/theme/sourapple/explorer/wifi-keepalive.sh ]; then
+    . /mnt/mmc/MUOS/theme/sourapple/explorer/wifi-keepalive.sh
+    exit 0
+fi
+"""
+        update(keepalive, original.replace("#!/bin/sh\n", "#!/bin/sh\n\n" + hook, 1))
+
+if suspend_script.is_file():
+    original = suspend_script.read_text()
+    stop = '\t\t/opt/muos/script/init/async/S02network.sh stop\n'
+    start = '\t\t/opt/muos/script/init/async/S02network.sh start &\n'
+    if "SOURAPPLE_WAKE_PROFILE=" not in original and original.count(stop) == original.count(start) == 1:
+        original = original.replace(stop, '\t\tSOURAPPLE_WAKE_PROFILE=$(GET_VAR config network/active)\n' + stop, 1)
+        original = original.replace(start, '''\t\tif [ "$BOARD_NAME" = rg35xx-pro ] && [ -n "${SOURAPPLE_WAKE_PROFILE:-}" ]; then
+\t\t\t/opt/muos/script/init/async/S02network.sh connect "$SOURAPPLE_WAKE_PROFILE" &
+\t\telse
+\t\t\t/opt/muos/script/init/async/S02network.sh start &
+\t\tfi
+''', 1)
+        update(suspend_script, original)
 
 # Let the firmware own link setup, DHCP, connection status and auto-connect.
 # The enterprise credentials are in a separate root-only config fragment.

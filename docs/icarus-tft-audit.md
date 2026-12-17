@@ -4,17 +4,17 @@ I compared the tagged firmware's TFT menu builders and callbacks with the CLI ha
 
 ## Verified TFT hierarchy
 
-The tagged root builder inserts **Recon → WiFi → Bluetooth → GPS → Device → Reboot**. Bluetooth is compile-time gated. GPS needs both the compile-time feature and an available module. **Console and Help are host additions**, so the eight Icarus tiles follow the requested numbered order: Wi-Fi, Bluetooth, GPS, Recon, Device, Console, Help, Reboot. Settings belongs inside Device. The root callback names below refer to TFT code paths. [TFT root and Recon callbacks](https://github.com/justcallmekoko/ESP32Marauder/blob/v1.21.1/esp32_marauder/MenuFunctions.cpp#L4999-L5070)
+The tagged root builder inserts **Recon → WiFi → Bluetooth → GPS → Device → Reboot**. Bluetooth is compile-time gated. GPS needs both the compile-time feature and an available module. **Console and Help are host additions.** The handheld layout has seven tiles in this order: Wi-Fi, Bluetooth, GPS, Device, Console, Help, Reboot. Wi-Fi → Scanners contains the combined passive discovery action and native Recon status. Settings belongs inside Device. The root callback names below refer to TFT code paths. [TFT root and Recon callbacks](https://github.com/justcallmekoko/ESP32Marauder/blob/v1.21.1/esp32_marauder/MenuFunctions.cpp#L4999-L5070)
 
 | Root | Tagged TFT immediate children and relevant submenus | Icarus controls |
 | --- | --- | --- |
 | WiFi | Sniffers, Scanners, Attacks, General. Sniffers includes Beacon Sniff, packet and channel views, and AP/station scanning. Scanners includes ping, ARP and service/IP scans. General manages Wi-Fi lists and saved Wi-Fi information. | Start/stop AP discovery, channel summary, AP list, selectable AP/channel details. |
 | Bluetooth | Sniffers and Attacks. Sniffers includes generic BLE, a Bluetooth analyzer and specialized advertisement views. | Start/stop generic BLE discovery, inventory, selectable observations. |
 | GPS | GPS Data, NMEA Stream, GPS Tracker and GPS POI. The POI submenu includes Mark POI. | Hardware status and requirement details. Live GPS controls are unavailable on LDDB. |
-| Recon | Start WiFi and Start BLE call the native Recon subsystem. The display input loop stops it. | Start/stop sequential AP and BLE inventory, individual scans, combined results, and native Recon status. |
+| Recon | Start WiFi and Start BLE call the native Recon subsystem. The display input loop stops it. | Wi-Fi → Scanners contains combined AP and BLE inventory and the read-only native Recon status. |
 | Device | Save/Load Files, Brightness, Info, Settings and Geofences. SD availability gates firmware updates, SPIFFS backup/restore and SD File Browser. | Firmware info, read-only settings, protocol, serial baud, storage and TFT capability details. |
-| Console | No corresponding TFT root entry. | Bounded serial command picker, response log and export. |
-| Help | No corresponding TFT root entry. The CLI prints help over serial. | Supported command reference and a filtered live help command. |
+| Console | No corresponding TFT root entry. | Command picker, manual input for supported diagnostic forms, and serial response log. |
+| Help | No corresponding TFT root entry. The CLI prints help over serial. | Command reference includes unavailable names and a live filtered firmware help query for supported diagnostics. |
 | Reboot | Direct `ESP.restart()` callback. | Cancel-first confirmation and firmware identification after restart. |
 
 [Wi-Fi and Bluetooth builders](https://github.com/justcallmekoko/ESP32Marauder/blob/v1.21.1/esp32_marauder/MenuFunctions.cpp#L5053-L5542) · [Wi-Fi General](https://github.com/justcallmekoko/ESP32Marauder/blob/v1.21.1/esp32_marauder/MenuFunctions.cpp#L3529) · [Device and GPS builders](https://github.com/justcallmekoko/ESP32Marauder/blob/v1.21.1/esp32_marauder/MenuFunctions.cpp#L5543-L5628)
@@ -31,7 +31,7 @@ Entries grouped on one row share a disposition. **Shared** means the TFT and a C
 | `stopscan` | WiFi / Bluetooth / Recon | Shared stop behavior in the TFT input loop | Implemented and tested |
 | `recon wifi`, `recon ble`, `recon stop` | Recon | Shared native Recon subsystem | Source-mapped. Icarus uses its bounded AP and BLE scan paths for combined discovery |
 | `recon status` | Recon | Serial status reply | Read-only query implemented |
-| `channel` | WiFi | Serial channel query. TFT channel graphs use separate analysis modes | Read-only query implemented and tested. Channel-setting argument unverified in Icarus |
+| `channel` | WiFi | Serial channel query. TFT channel graphs use separate analysis modes | Read-only query implemented and tested. Channel selection is restricted to channels 1–11 and tested on an attached board |
 | `packetcount` | WiFi | Shared packet-rate scan mode | Source-mapped. Icarus channel analysis counts observed APs |
 | `pingscan`, `arpscan`, `portscan` | WiFi | Shared scanner modes and IP picker. Exact CLI flags are distinct | Active network scans excluded |
 | `scanall` | WiFi | Shared AP/station scan mode | Client observation excluded |
@@ -60,7 +60,7 @@ Entries grouped on one row share a disposition. **Shared** means the TFT and a C
 
 - Native Recon starts one radio mode at a time and can expose richer observations. Icarus combines only the two bounded inventories. The native status query is separate from the Icarus scan indicator.
 - TFT Channel Analyzer and Channel Summary use separate graph modes. Icarus reports observed AP counts and RSSI per channel from actual beacon/list data.
-- Console, filtered Help, host-side CSV export, and protocol negotiation are serial workflows that can complement a TFT build. A TFT status-only SPIFFS backup check would also be a useful addition where an SD card is mounted. The source already provides a serial backup-status handler.
+- Console, filtered firmware Help, protocol negotiation, SD root listing, and read-only SPIFFS backup status use serial commands. Reported storage errors are displayed in Console.
 - Exact CLI modifiers without a confirmed TFT analogue are marked serial-side or unverified above. No firmware was changed.
 
 The verified serial-only surfaces are protocol negotiation, printed help, the native Recon status reply, the plain-text AP and BLE inventory replies, and SD status/streaming. TFT lists can use the same inventory records independently. TFT support for the exact LED arguments, channel-setting arguments and specialized mode modifiers remains unverified. GPS, TFT brightness and direct upload are unavailable in the LDDB build. SD-dependent workflows need a card.

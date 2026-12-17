@@ -265,13 +265,46 @@ def draw_game(screen, label, options, selection, metadata):
             screen.text("A", 332, y + 13, 14, align="center")
 
 
+class VpnTab:
+    def __init__(self):
+        self.focus = 0
+        self.job = None
+
+    def run(self, action):
+        if self.job is None or self.job.poll() is not None:
+            self.job = subprocess.Popen([sys.executable, str(ROOT / "clamidia_client.py"), "quick-" + action],
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def handle(self, key):
+        if key in ("up", "down"):
+            self.focus = 1 - self.focus
+        elif key == "select":
+            self.run(("toggle", "check")[self.focus])
+
+    def draw(self, screen):
+        fields = gfx.read("/run/sourapple-clamidia/quick.txt").splitlines()
+        state, toggle, detail = fields if len(fields) == 3 else ("Checking…", "Connect", "")
+        screen.text("Clamidia VPN", 22, 69, 24)
+        screen.text(state, 22, 109, 17, (153, 210, 185) if state == "Connected" else SLATE)
+        for index, label in enumerate((toggle, "Check connection")):
+            y = 153 + index * 53
+            rounded(screen, 18, y, 340, 44, 8, FOCUS if index == self.focus else EDGE)
+            screen.text(label, 34, y + 10, 17)
+            if index == self.focus:
+                screen.text("A", 336, y + 10, 16, align="right")
+        from textwrap import wrap
+        for index, line in enumerate(wrap(detail, 41)[:4]):
+            screen.text(line, 22, 273 + 22 * index, 15, SLATE, max_width=329)
+
+
 def draw_panel(screen, tab, selection, cpu, label, options=(), game_selection=0, metadata=None, music_focus=1,
-               picker=None, quit_focus=None):
+               picker=None, quit_focus=None, vpn=None):
     rounded(screen, 0, 0, 376, 480, 12, INK)
-    symbols = ("settings", "fps") if options else ("settings",)
+    symbols = (("settings", "fps", "vpn") if options else ("settings", "vpn")) if vpn else (
+        ("settings", "fps") if options else ("settings",))
     for index, symbol in enumerate(symbols):
         x = 19 + index * 56
-        if options and index == tab:
+        if index == tab or (symbol == "vpn" and tab == 2):
             rounded(screen, x, 12, 48, 34, 7, FOCUS)
         icon(screen, symbol, x + 12, 17, 24)
     screen.text(time.strftime("%H:%M"), 216, 19, 17)
@@ -280,31 +313,34 @@ def draw_panel(screen, tab, selection, cpu, label, options=(), game_selection=0,
     battery = gfx.battery()
     screen.text(f"{battery}%" if battery is not None else "—", 352, 19, 17,
                 (94, 222, 151) if charging else (234, 233, 235), align="right")
-    for y in (54, 433):
-        screen.draw_line(20, y, 355, y, EDGE)
-    hint = "L/R Tabs     A Select     B Back" if options else "D-pad Adjust     A Select     B Back"
+    screen.draw_line(20, 54, 355, 54, EDGE)
+    screen.draw_line(20, 433, 355, 433, EDGE)
+    hint = "L/R Tabs     A Select     B Back" if options or vpn else "D-pad Adjust     A Select     B Back"
     if quit_focus is not None:
         title, action = options[game_selection]
-        rounded(screen, 18, 89, 340, 226, 10, (25, 30, 44))
-        icon(screen, "exit", 32, 105, 24)
-        screen.text(f"{title}?", 68, 104, 21)
-        if action != "exit":
-            screen.text("Unsaved progress will be lost.", 32, 143, 16, SLATE)
-        choices = (title, "Cancel") if action == "exit" else ("Cancel", title)
+        app_exit = action == "exit"
+        top = 191 if app_exit else 177
+        rounded(screen, 18, top, 340, 99 if app_exit else 126, 10, (25, 30, 44))
+        icon(screen, "exit", 31, top + 13, 21)
+        screen.text(f"{title}?", 62, top + 11, 20)
+        if not app_exit:
+            screen.text("Unsaved progress will be lost.", 32, top + 43, 15, SLATE)
+        choices = (title, "Cancel") if app_exit else ("Cancel", title)
+        y = top + (49 if app_exit else 76)
         for index, choice in enumerate(choices):
-            y = 190 + index * 54
+            x = 30 + index * 162
             focused = quit_focus == index
-            rounded(screen, 31, y, 314, 42, 7, FOCUS if focused else INK)
-            screen.text(choice, 46, y + 10, 17)
-            if focused:
-                screen.text("A", 325, y + 10, 16, align="right")
-        hint = "D-pad Choose     A Select     B Cancel"
+            rounded(screen, x, y, 154, 36, 7, FOCUS if focused else INK)
+            screen.text(choice, x + 77, y + 7, 16, align="center")
+        hint = "Left / Right Choose     A Select     B Cancel"
     elif tab == 0:
         draw_quick(screen, selection, cpu, music_focus)
         if selection == 0:
             hint = "Left / Right Adjust    A Mixer    B Back"
         elif selection == 3:
             hint = "Left / Right Choose    A Select    B Back"
+    elif tab == 2 and vpn:
+        vpn.draw(screen)
     else:
         draw_game(screen, label, options, game_selection, metadata or {})
     screen.text(hint, 22, 449, 15)
@@ -429,6 +465,8 @@ def panel(emulator, restore_play, session, route_fd=None, psp_keys=False, audio_
         options.append(("Quit app", "exit"))
     label = {"ppsspp": "PPSSPP", "drastic": "Nintendo DS"}.get(session, emulator)
     tab = selection = game_selection = 0
+    vpn = VpnTab()
+    tabs = (0, 1, 2) if options else (0, 2)
     quit_focus = None
     music_focus = 1
     picker = ConnectivityPicker(audio_group)
@@ -504,8 +542,12 @@ def panel(emulator, restore_play, session, route_fd=None, psp_keys=False, audio_
                         quit_focus = 0
                     elif key in ("down", "right"):
                         quit_focus = 1
-                elif options and key in ("prev_tab", "next_tab"):
-                    tab = (tab + (1 if key == "next_tab" else -1)) % 2
+                elif key in ("prev_tab", "next_tab"):
+                    tab = tabs[(tabs.index(tab) + (1 if key == "next_tab" else -1)) % len(tabs)]
+                    if tab == 2:
+                        vpn.run("status")
+                elif tab == 2 and key in ("up", "down", "select"):
+                    vpn.handle(key)
                 elif key in ("up", "down") and tab == 1:
                     game_selection = (game_selection + (-1 if key == "up" else 1)) % len(options)
                 elif key in ("up", "down") and tab == 0:
@@ -532,7 +574,7 @@ def panel(emulator, restore_play, session, route_fd=None, psp_keys=False, audio_
                 dirty = True
             if dirty:
                 draw_panel(screen, tab, selection, cpu, label, options, game_selection, metadata, music_focus, picker,
-                           quit_focus)
+                           quit_focus, vpn)
                 if read_pixels(screen.renderer, None, format_id, pixels, stride) != 0:
                     raise RuntimeError(gfx.error())
                 # Composite just the panel. Keep the original app visible elsewhere.

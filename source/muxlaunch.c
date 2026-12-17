@@ -93,12 +93,12 @@ static void init_navigation_group(void) {
 
     char *item_labels[ui_count_dynamic] = {lang.muxlaunch.explore, lang.muxlaunch.collection, lang.muxlaunch.history,
                            lang.muxlaunch.apps,    "Customize",       lang.muxlaunch.config,
-                           lang.muxlaunch.reboot,  lang.muxlaunch.shutdown, "Balatro", "Mustard Terminal", "Search", "Icarus", "Chlamydia", "OpenCloud", "SourApple Music", "Photos"};
+                           lang.muxlaunch.reboot,  lang.muxlaunch.shutdown, "Balatro", "Mustard Terminal", "Search", "Icarus", "Clamidia", "OpenCloud", "SourApple Music", "Photos"};
 
     char *item_labels_short[ui_count_dynamic] = {lang.muxlaunch.abbr.explore, lang.muxlaunch.abbr.collection,
                                  lang.muxlaunch.abbr.history, lang.muxlaunch.abbr.app,
                                  "Customize",    lang.muxlaunch.abbr.config,
-                                 lang.muxlaunch.abbr.reboot,  lang.muxlaunch.abbr.shutdown, "Balatro", "Terminal", "Search", "Icarus", "Chlamydia", "OpenCloud", "SourApple Music", "Photos"};
+                                 lang.muxlaunch.abbr.reboot,  lang.muxlaunch.abbr.shutdown, "Balatro", "Terminal", "Search", "Icarus", "Clamidia", "OpenCloud", "SourApple Music", "Photos"};
 
     char *glyph_names[ui_count_dynamic] = {"explore", "collection", "history", "apps", "info", "config", "reboot", "shutdown", "balatro", "terminal", "search", "fishy", "chlamydia", "opencloud", "music", "photos"};
 
@@ -194,6 +194,11 @@ static lv_obj_t *quick_sliders[2];
 static lv_obj_t *quick_gauges[8];
 static lv_obj_t *quick_page, *quick_clock, *quick_battery, *quick_battery_icon, *quick_track;
 static lv_obj_t *quick_play, *quick_pause, *quick_progress, *quick_elapsed, *quick_duration, *quick_hint;
+static lv_obj_t *vpn_page, *vpn_title, *vpn_detail, *vpn_toggle, *vpn_rows[2], *quick_tabs[2];
+static int vpn_visible, vpn_choice;
+static pid_t vpn_task;
+static void vpn_refresh(void);
+static void vpn_run(const char *action);
 static lv_obj_t *quick_picker, *quick_choice_card[6], *quick_choice_label[6], *quick_choice_detail[6];
 static lv_obj_t *quick_choice_bar[6];
 static int quick_choice, quick_choice_count;
@@ -345,6 +350,7 @@ static void quick_update_music(void) {
 }
 
 static void status_refresh(lv_timer_t *timer __attribute__((unused))) {
+    if (vpn_visible) vpn_refresh();
     if (quick_picker_task > 0 && waitpid(quick_picker_task, NULL, WNOHANG) != 0) quick_picker_task = 0;
     if (quick_picker) quick_picker_render();
     if (quick_network_task > 0 && waitpid(quick_network_task, NULL, WNOHANG) != 0) quick_network_task = 0;
@@ -428,6 +434,11 @@ static void quick_select(int delta) {
         quick_picker_render();
         return;
     }
+    if (vpn_visible) {
+        vpn_choice = (vpn_choice + delta + 2) % 2;
+        vpn_refresh();
+        return;
+    }
     quick_selection = (quick_selection + delta + 6) % 6;
     lv_label_set_text(quick_hint, quick_selection == 0 ? "Left / Right Adjust    A Mixer    B Back"
                                 : quick_selection == 3 ? "Left / Right Choose    A Select    B Back"
@@ -450,6 +461,10 @@ static void quick_apply(int delta) {
                 quick_picker_run(delta < 0 ? "left" : "right", quick_choice_key[quick_choice]);
             }
         } else if (delta == 0) quick_picker_select();
+        return;
+    }
+    if (vpn_visible) {
+        if (!delta) vpn_run(vpn_choice == 0 ? "quick-toggle" : "quick-check");
         return;
     }
     const char *action = NULL;
@@ -516,6 +531,37 @@ static lv_obj_t *quick_icon(lv_obj_t *parent, int x, int y, const char *name, in
     lv_img_set_zoom(image, scale);
     lv_obj_set_pos(image, x, y);
     return image;
+}
+
+static void vpn_run(const char *action) {
+    if (vpn_task > 0 && waitpid(vpn_task, NULL, WNOHANG) == 0) return;
+    char script[MAX_BUFFER_SIZE];
+    snprintf(script, sizeof(script), "%s/explorer/clamidia_client.py", theme_base);
+    vpn_task = fork();
+    if (vpn_task == 0) {
+        unsetenv("LD_PRELOAD");
+        execlp("python3", "python3", script, action, (char *) NULL);
+        _exit(127);
+    }
+}
+
+static void vpn_refresh(void) {
+    char status[96] = "Checking…", toggle[48] = "Connect", detail[224] = "";
+    FILE *state = fopen("/run/sourapple-clamidia/quick.txt", "r");
+    if (state) {
+        char *fields[] = {status, toggle, detail};
+        const int sizes[] = {sizeof(status), sizeof(toggle), sizeof(detail)};
+        for (size_t index = 0; index < A_SIZE(fields); ++index) {
+            if (fgets(fields[index], sizes[index], state))
+                fields[index][strcspn(fields[index], "\r\n")] = '\0';
+        }
+        fclose(state);
+    }
+    lv_label_set_text(vpn_title, status);
+    lv_label_set_text(vpn_toggle, toggle);
+    lv_label_set_text(vpn_detail, detail);
+    for (int index = 0; index < 2; ++index)
+        lv_obj_set_style_bg_color(vpn_rows[index], lv_color_hex(index == vpn_choice ? 0x303b54 : 0x202638), 0);
 }
 
 static lv_obj_t *quick_bar(lv_obj_t *parent, int x, int y, int w) {
@@ -664,7 +710,29 @@ static void status_open(void) {
     lv_obj_set_style_border_width(status_panel, 1, 0);
     lv_obj_set_style_radius(status_panel, 12, 0);
     quick_page = quick_box(status_panel, 0, 0, QUICK_WIDTH - 2, 478);
-    quick_icon(status_panel, 30, 16, "settings", 192);
+    for (int index = 0; index < 2; ++index) {
+        quick_tabs[index] = quick_box(status_panel, 19 + index * 56, 12, 48, 34);
+        lv_obj_set_style_radius(quick_tabs[index], 7, 0);
+        lv_obj_set_style_bg_color(quick_tabs[index], lv_color_hex(0x303b54), 0);
+        lv_obj_set_style_bg_opa(quick_tabs[index], index == 0 ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        quick_icon(quick_tabs[index], 12, 5, index == 0 ? "settings" : "vpn", 192);
+    }
+    vpn_page = quick_box(status_panel, 0, 56, QUICK_WIDTH - 2, 374);
+    quick_label(vpn_page, 22, 12, "Clamidia VPN");
+    vpn_title = quick_label(vpn_page, 22, 51, "");
+    for (int index = 0; index < 2; ++index) {
+        vpn_rows[index] = quick_box(vpn_page, 18, 95 + index * 53, 340, 44);
+        lv_obj_set_style_radius(vpn_rows[index], 8, 0);
+        lv_obj_set_style_bg_opa(vpn_rows[index], LV_OPA_COVER, 0);
+        lv_obj_t *label = quick_label(vpn_rows[index], 15, 0, index == 0 ? "Connect" : "Check connection");
+        lv_obj_align(label, LV_ALIGN_LEFT_MID, 15, 0);
+        if (index == 0) vpn_toggle = label;
+    }
+    vpn_detail = quick_label(vpn_page, 22, 212, "");
+    lv_obj_set_width(vpn_detail, 325);
+    lv_label_set_long_mode(vpn_detail, LV_LABEL_LONG_WRAP);
+    lv_obj_add_flag(vpn_page, LV_OBJ_FLAG_HIDDEN);
+    vpn_visible = vpn_choice = 0;
     quick_clock = quick_label(status_panel, 184, 18, "");
     quick_battery_icon = quick_icon(status_panel, 281, 15, "battery", 192);
     quick_battery = quick_label(status_panel, 310, 18, "");
@@ -732,6 +800,20 @@ static void status_open(void) {
 
 }
 
+static void update_offer_tick(lv_timer_t *timer) {
+    (void) timer;
+    char tag[96], dismissed[96];
+    if (status_panel || msgbox_active || hold_call || dialogue_active(&tour_dlg) || dialogue_active(&confirm_dlg)) return;
+    if (!status_read("/run/sourapple-update-available", tag, sizeof(tag))) return;
+    if (status_read("/run/sourapple-update-offered", dismissed, sizeof(dismissed)) && !strcmp(tag, dismissed)) return;
+    FILE *seen = fopen("/run/sourapple-update-offered", "w");
+    if (!seen) return;
+    fprintf(seen, "%s\n", tag);
+    fclose(seen);
+    pending_power_action = 3;
+    show_confirm_dialog("SourAppleOS update available. View update?");
+}
+
 static void handle_a(void) {
     if (status_panel) { quick_apply(0); return; }
     if (dialogue_active(&tour_dlg)) {
@@ -747,7 +829,10 @@ static void handle_a(void) {
         dialogue_dismiss(&confirm_dlg);
 
         if (opt == mux_confirm_yep) {
-            if (pending_power_action == 1) {
+            if (pending_power_action == 3) {
+                load_mux("sourapple-update-offer");
+                safe_quit(0);
+            } else if (pending_power_action == 1) {
                 toast_message(lang.generic.rebooting, tst_wait_f);
                 load_mux("reboot");
             } else {
@@ -769,7 +854,6 @@ static void handle_a(void) {
         browser_action = "mugar-customize";
     }
     if (current_item_index == tile_fishy) browser_action = "mugar-sharky";
-    if (current_item_index == tile_chlamydia) return;
     if (current_item_index == tile_favourites) browser_action = "mugar-favourites";
     if (browser_action && file_exist("/mnt/mmc/MUOS/theme/sourapple/explorer/run.sh")
         && strcmp(passcode.code.setting, "000000") == 0) {
@@ -802,6 +886,7 @@ static void handle_a(void) {
     }
 
     const char *app = NULL;
+    if (current_item_index == tile_chlamydia) app = "/mnt/mmc/MUOS/application/Clamidia";
     if (current_item_index == tile_opencloud) app = "/mnt/mmc/MUOS/application/OpenCloud";
     if (current_item_index == tile_music) app = "/mnt/mmc/MUOS/application/SourApple Music";
     if (current_item_index == tile_photos) app = "/mnt/mmc/MUOS/application/Photos";
@@ -1090,6 +1175,8 @@ static int home_count;
 static unsigned home_matte = 0x232323;
 static int home_last_tile = tile_explore;
 static unsigned home_style;
+enum { HOME_STYLE_ICON_ONLY = 5 };
+static const char *const home_looks[] = {"icon-only", "icon-corner", "icon-center"};
 static unsigned home_font;
 static unsigned home_font_size;
 static char home_wall[96];
@@ -1314,7 +1401,7 @@ static lv_obj_t *home_header_widget(lv_obj_t *slot, const int icon) {
         case 1: widget = ui_lbl_datetime; break;
         case 2: {
             lv_obj_t *wifi = lv_img_create(slot);
-            lv_obj_set_size(wifi, 30, 30);
+            lv_obj_set_size(wifi, 23, 23);
             if (home_wifi_count < A_SIZE(home_wifi_widgets)) home_wifi_widgets[home_wifi_count++] = wifi;
             return wifi;
         }
@@ -1466,6 +1553,11 @@ static int home_prepare_card(int index, int selected) {
     const char *name = tile < HOME_FIRST_PIN ? home_cards[tile] :
         (!strcmp(home_pins[tile - HOME_FIRST_PIN].kind, "game") ? "pin-game" :
         (!strcmp(home_pins[tile - HOME_FIRST_PIN].title, "YouTube") ? "pin-youtube" : "pin-app"));
+    if (home_style >= HOME_STYLE_ICON_ONLY && home_style - HOME_STYLE_ICON_ONLY < A_SIZE(home_looks)) {
+        snprintf(path, sizeof(path), "%s/home-slide/looks/%s/%s%s.png", theme_base,
+                 home_looks[home_style - HOME_STYLE_ICON_ONLY], name, suffix);
+        if (home_image_load(path, image, &home_surfaces[index][selected])) return 1;
+    }
     snprintf(path, sizeof(path), "%s/home-slide/%s%s.png", theme_base, name, suffix);
     return home_image_load(path, image, &home_surfaces[index][selected]);
 }
@@ -1497,7 +1589,7 @@ static void home_slide_frame(void *strip, int32_t position) {
         if (title) {
             const int inset = width * 12 / 100;
             lv_obj_set_width(title, width - inset * 2);
-            lv_obj_set_pos(title, inset, height * 76 / 100);
+            lv_obj_set_pos(title, inset, height * (home_style >= HOME_STYLE_ICON_ONLY ? 73 : 76) / 100);
         }
     }
 }
@@ -1517,11 +1609,12 @@ static void home_slide(int from, int to) {
             lv_obj_t *card = home_card_widgets[i] = lv_img_create(home_strip);
             home_card_focused[i] = -1;
             home_pin_labels[i] = NULL;
-            if (home_order[i] >= HOME_FIRST_PIN &&
+            if (home_style != HOME_STYLE_ICON_ONLY && home_order[i] >= HOME_FIRST_PIN &&
                 !(strcmp(home_pins[home_order[i] - HOME_FIRST_PIN].kind, "app") == 0 &&
                   strcmp(home_pins[home_order[i] - HOME_FIRST_PIN].title, "YouTube") == 0)) {
                 lv_obj_t *title = home_pin_labels[i] = lv_label_create(card);
-                lv_obj_set_style_text_color(title, lv_color_hex(0x191a20), 0);
+                lv_obj_set_style_text_color(title, lv_color_hex(home_style >= HOME_STYLE_ICON_ONLY ? 0xe6eaf2 : 0x191a20), 0);
+                if (home_style >= HOME_STYLE_ICON_ONLY) lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
                 lv_label_set_text(title, home_pins[home_order[i] - HOME_FIRST_PIN].title);
                 lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
             }
@@ -1688,6 +1781,32 @@ static void handle_right(void) {
     mugar_horizontal(+1);
 }
 
+static void quick_shoulder(int direction) {
+    if (!status_panel) {
+        if (direction < 0) handle_left();
+        else handle_right();
+        return;
+    }
+    quick_picker_close();
+    vpn_visible = !vpn_visible;
+    if (vpn_visible) {
+        lv_obj_add_flag(quick_page, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(vpn_page, LV_OBJ_FLAG_HIDDEN);
+        lv_label_set_text(quick_hint, "L/R Tabs     A Select     B Back");
+        vpn_run("quick-status");
+        vpn_refresh();
+    } else {
+        lv_obj_add_flag(vpn_page, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(quick_page, LV_OBJ_FLAG_HIDDEN);
+        quick_select(0);
+    }
+    for (int index = 0; index < 2; ++index)
+        lv_obj_set_style_bg_opa(quick_tabs[index], index == vpn_visible ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+}
+
+static void quick_prev(void) { quick_shoulder(-1); }
+static void quick_next(void) { quick_shoulder(1); }
+
 static void init_elements(void) {
     header_and_footer_setup();
 
@@ -1724,13 +1843,30 @@ int muxnetprofile_main(void) {
     return original();
 }
 
+int sourapple_config_main(void);
+
+int muxconfig_main(void) {
+    if (!strcmp(config.theme.active, "sourapple") && !kiosk.enable && !file_exist(RUN_PATH "safe_mode")) {
+        return sourapple_config_main();
+    }
+    int (*original)(void) = (int (*)(void)) dlsym(RTLD_NEXT, "muxconfig_main");
+    return original();
+}
+
 void init_ui_common_screen(const struct theme_config *style, const struct mux_device *board,
                            const struct mux_lang *language, const char *title) {
     void (*original)(const struct theme_config *, const struct mux_device *, const struct mux_lang *, const char *) =
         dlsym(RTLD_NEXT, "init_ui_common_screen");
     original(style, board, language, title);
-    if (ui_pnl_progress_volume && strcmp(config.theme.active, "sourapple") == 0) {
-        lv_obj_set_style_opa_layered(ui_pnl_progress_volume, LV_OPA_TRANSP, LV_PART_MAIN);
+    if (strcmp(config.theme.active, "sourapple") == 0) {
+        if (ui_pnl_progress_volume)
+            lv_obj_set_style_opa_layered(ui_pnl_progress_volume, LV_OPA_TRANSP, LV_PART_MAIN);
+
+        // Settings schemes have their own title even when the Home widgets hide it.
+        if (ui_lbl_title && style->header.text_alpha == 255 && style->misc.content.width == 600
+            && style->list_default.radius == 10) {
+            lv_obj_clear_flag(ui_lbl_title, LV_OBJ_FLAG_HIDDEN);
+        }
     }
 }
 
@@ -1826,12 +1962,17 @@ int muxlaunch_main(void) {
                 [mux_input_dpad_down] = handle_down,
                 [mux_input_dpad_left] = handle_left,
                 [mux_input_dpad_right] = handle_right,
-                [mux_input_l1] = handle_left,
-                [mux_input_r1] = handle_right,
+                [mux_input_l1] = quick_prev,
+                [mux_input_r1] = quick_next,
             },
         .release_handler = {[mux_input_menu] = handle_home_fallback},
         .hold_handler = {
             [mux_input_x] = handle_x,
+            [mux_input_b] = handle_b,
+            [mux_input_dpad_up] = handle_up,
+            [mux_input_dpad_down] = handle_down,
+            [mux_input_l1] = quick_prev,
+            [mux_input_r1] = quick_next,
             [mux_input_dpad_left] = handle_left,
             [mux_input_dpad_right] = handle_right,
         }
@@ -1857,8 +1998,10 @@ int muxlaunch_main(void) {
     home_button_combo = 0;
     home_event_fd = open_home_events();
     lv_timer_t *home_input_timer = home_event_fd >= 0 ? lv_timer_create(poll_home_events, 20, NULL) : NULL;
+    lv_timer_t *update_offer_timer = lv_timer_create(update_offer_tick, 2000, NULL);
     mux_input_task(&input_opts);
 
+    lv_timer_del(update_offer_timer);
     if (home_input_timer) lv_timer_del(home_input_timer);
     if (home_event_fd >= 0) {
         close(home_event_fd);

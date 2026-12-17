@@ -33,7 +33,7 @@ home = [
         ("apps", "Applications"), ("balatro", "Balatro"),
         ("terminal", "Mustard Terminal"),
         ("fishy", "Icarus"),
-        ("chlamydia", "Chlamydia"), ("opencloud", "OpenCloud"),
+        ("chlamydia", "Clamidia"), ("opencloud", "OpenCloud"),
     ]
 ]
 library_art = work / "wave-art-stage"

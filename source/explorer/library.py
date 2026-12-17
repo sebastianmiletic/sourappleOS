@@ -56,6 +56,12 @@ def games(folder):
     for parent, dirs, files in os.walk(folder):
         here = Path(parent)
         dirs[:] = [name for name in dirs if not name.startswith(".") and name.casefold() not in SKIP_DIRS]
+        if folder.name.casefold() == "psp":
+            eboot = next((name for name in files if name.casefold() == "eboot.pbp"), None)
+            if eboot:
+                dirs.clear()
+                yield here / eboot
+                continue
         tracks = set()
         for cue in (here / name for name in files if name.casefold().endswith(".cue")):
             try:

@@ -59,6 +59,7 @@ render_text = api(TTF, "TTF_RenderUTF8_Blended", P, P, S, Color)
 texture = api(SDL, "SDL_CreateTextureFromSurface", P, P, P)
 free_surface = api(SDL, "SDL_FreeSurface", None, P)
 destroy_texture = api(SDL, "SDL_DestroyTexture", None, P)
+texture_alpha = api(SDL, "SDL_SetTextureAlphaMod", I, P, B)
 query = api(SDL, "SDL_QueryTexture", I, P, P, P, C.POINTER(I), C.POINTER(I))
 load_image = api(IMG, "IMG_LoadTexture", P, P, S)
 destroy_renderer = api(SDL, "SDL_DestroyRenderer", None, P)
@@ -240,7 +241,7 @@ class Display:
         source = C.byref(Rect(0, 0, width, h)) if width < w else None
         copy(self.renderer, tex, source, C.byref(Rect(x, y, width, h)))
 
-    def image(self, path, x, y, width, height, *, angle=0):
+    def image(self, path, x, y, width, height, *, angle=0, opacity=255):
         if path not in self.art:
             self.art[path] = load_image(self.renderer, os.fsencode(path))
             if len(self.art) > 24:
@@ -251,10 +252,14 @@ class Display:
         tex = self.art[path]
         if tex:
             bounds = C.byref(Rect(x, y, width, height))
+            if opacity != 255:
+                texture_alpha(tex, opacity)
             if angle:
                 copy_rotated(self.renderer, tex, None, bounds, angle, None, 0)
             else:
                 copy(self.renderer, tex, None, bounds)
+            if opacity != 255:
+                texture_alpha(tex, 255)
 
     def release_image(self, path):
         if texture := self.art.pop(path, None):
