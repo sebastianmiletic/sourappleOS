@@ -25,6 +25,9 @@ APPEARANCE = CONFIG.with_name("lock-appearance.json")
 CHANNEL = Path("/run/sourapple-lock.sock")
 READY = Path("/run/sourapple-lock.ready")
 OWNER = Path("/run/sourapple-frontend.pid")
+IDLE_MARKER = Path("/run/muos/is_idle")
+IDLE_STATE = Path("/run/muos/idle_state")
+SAVER_MARKER = Path("/run/sourapple-manual-saver")
 KEYS = {"up": "1", "right": "2", "down": "3", "left": "4"}
 BASE = (16, 20, 29)
 CARD = (24, 31, 45)
@@ -51,7 +54,7 @@ APPEARANCE_CHOICES = {
     "display": ("Time and date", "Time only", "Date only", "None"),
     "font": tuple(FONT_CHOICES),
     "size": ("Large", "Medium", "Small"),
-    "dim": ("Medium", "Light", "Dark", "Off"),
+    "dim": ("Off", "Light", "Medium", "Dark"),
 }
 APPEARANCE_LABELS = {"display": "Show", "font": "Clock font", "size": "Clock size", "dim": "Wallpaper dimming"}
 
@@ -347,6 +350,27 @@ def draw_lock(d, image, entry, now, invalid, retry, unlock, reduced, style=None)
         fade(d, min(240, round((now - unlock) * 1000)))
 
 
+def display_is_idle():
+    if IDLE_MARKER.exists() or SAVER_MARKER.exists():
+        return True
+    try:
+        return IDLE_STATE.read_text().strip() == "1"
+    except OSError:
+        return False
+
+
+def restore_active_display():
+    """Use the firmware's normal wake operation, including saved brightness."""
+    SAVER_MARKER.unlink(missing_ok=True)
+    try:
+        subprocess.run(["/bin/sh", "-c", ". /opt/muos/script/var/display.sh; DISPLAY_ACTIVE"],
+                       check=True, timeout=5, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"Lock screen wake: {error}", file=sys.stderr)
+        return False
+
+
 def lock_idle_expired(now, last_activity, unlocking):
     return not unlocking and now - last_activity >= LOCK_IDLE_SECONDS
 
@@ -383,6 +407,7 @@ def lock(wake):
                         grabbed = True
                     except OSError:
                         pass  # The patched input service routes independently of existing grabs.
+                was_idle = display_is_idle()
                 with pause_frontend(wake):
                     screen = gfx.Display(offscreen=True)
                     fb, position, original, paint = frame_transport(screen, panel)
@@ -392,6 +417,7 @@ def lock(wake):
                     last_activity = started
                     shutdown = None
                     shutdown_started = 0.0
+                    next_display_check = started
                     invalid, unlock, retry = -100.0, 0.0, 0.0
                     failures = 0
                     last_state = None
@@ -416,15 +442,25 @@ def lock(wake):
                                 last_activity = now
                         display_state = (int(time.time() // 60), now - invalid < 1.3, max(0, math.ceil(retry - now)))
                         if unlock and now - unlock >= (.05 if reduced else .25):
-                            os.pwrite(fb, original, position)
+                            # Discard an idle/saver snapshot and let the active renderer redraw.
+                            restore_active_display()
+                            if wake and not was_idle:
+                                os.pwrite(fb, original, position)
                             break
                         animated = not reduced and (now - entry.last < .22 or now - invalid < .36 or unlock)
                         if dirty or animated or display_state != last_state:
                             draw_lock(screen, image, entry, now, invalid, retry, unlock, reduced, style)
                             paint()
                             if not READY.exists():
+                                restore_active_display()
                                 READY.write_text(str(os.getpid()))
+                                next_display_check = now + .5
                             last_state = display_state
+                        if now >= next_display_check:
+                            next_display_check = now + .5
+                            if display_is_idle():
+                                restore_active_display()
+                                was_idle = True
                         dirty = False
                         for source in select.select(sources, [], [], .032 if animated or unlock else .25)[0]:
                             try:
