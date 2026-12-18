@@ -14,6 +14,7 @@ import secrets
 import select
 import signal
 import socket
+import subprocess
 import sys
 import time
 
@@ -34,6 +35,8 @@ ACCENT = (187, 209, 242)
 ERROR = (245, 153, 161)
 WIDTH = 640
 HEIGHT = 480
+LOCK_IDLE_SECONDS = 60
+SHUTDOWN_COMMAND = ("/opt/muos/script/mux/quit.sh", "poweroff", "frontend")
 
 
 FONT_CHOICES = {
@@ -344,6 +347,10 @@ def draw_lock(d, image, entry, now, invalid, retry, unlock, reduced, style=None)
         fade(d, min(240, round((now - unlock) * 1000)))
 
 
+def lock_idle_expired(now, last_activity, unlocking):
+    return not unlocking and now - last_activity >= LOCK_IDLE_SECONDS
+
+
 def lock(wake):
     if not CONFIG.is_file():
         return
@@ -382,6 +389,9 @@ def lock(wake):
                     image = wallpaper()
                     entry = Entry(settings["length"])
                     started = time.monotonic()
+                    last_activity = started
+                    shutdown = None
+                    shutdown_started = 0.0
                     invalid, unlock, retry = -100.0, 0.0, 0.0
                     failures = 0
                     last_state = None
@@ -392,6 +402,18 @@ def lock(wake):
                         if not wake and os.getppid() != parent:
                             return
                         now = time.monotonic()
+                        if shutdown is not None and shutdown.poll() is not None and now - shutdown_started >= 15:
+                            # Keep the PIN gate active if the normal shutdown path failed.
+                            shutdown = None
+                            last_activity = now
+                        if shutdown is None and lock_idle_expired(now, last_activity, unlock):
+                            try:
+                                shutdown = subprocess.Popen(SHUTDOWN_COMMAND, stdin=subprocess.DEVNULL,
+                                                            start_new_session=True)
+                                shutdown_started = now
+                            except OSError as error:
+                                print(f"Lock screen shutdown: {error}", file=sys.stderr)
+                                last_activity = now
                         display_state = (int(time.time() // 60), now - invalid < 1.3, max(0, math.ceil(retry - now)))
                         if unlock and now - unlock >= (.05 if reduced else .25):
                             os.pwrite(fb, original, position)
@@ -417,7 +439,10 @@ def lock(wake):
                                         key = panel.HAT[code][value > 0]
                                 elif kind == 1 and value == 1:
                                     key = "edit" if code == 307 else panel.BUTTONS.get(code)
-                                if not key or now < started + .24 or now < retry or unlock:
+                                if not key or now < started + .24 or unlock or shutdown is not None:
+                                    continue
+                                last_activity = now
+                                if now < retry:
                                     continue
                                 dirty = True
                                 if entry.handle(key):

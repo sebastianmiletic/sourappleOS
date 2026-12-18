@@ -1,4 +1,5 @@
 #include <dlfcn.h>
+#include <errno.h>
 #include <linux/input.h>
 #include <sys/ioctl.h>
 #include <sys/wait.h>
@@ -11,6 +12,10 @@
 static mux_dialogue confirm_dlg;
 static mux_dialogue update_dlg;
 static char offered_update[96];
+static pid_t update_task;
+static enum { UPDATE_OFFER, UPDATE_DOWNLOADING, UPDATE_READY, UPDATE_ERROR } update_phase;
+static const char *const update_queue_tag = "/opt/sourapple/updater/queued/tag";
+
 
 static mux_dialogue tour_dlg;
 static int pending_power_action = 0;
@@ -809,10 +814,75 @@ static void status_open(void) {
 
 }
 
+static void update_popup_state(int phase, const char *title, const char *description) {
+    update_phase = phase;
+    lv_label_set_text(update_dlg.title_label, title);
+    dialogue_set_description(&update_dlg, description);
+    lv_label_set_text(update_dlg.options[0], "Later");
+    lv_label_set_text(update_dlg.options[1], phase == UPDATE_READY ? "Restart" : phase == UPDATE_ERROR ? "Retry" : "Update now");
+    if (phase == UPDATE_DOWNLOADING) {
+        lv_obj_add_flag(update_dlg.option_row, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_clear_flag(update_dlg.option_row, LV_OBJ_FLAG_HIDDEN);
+        update_dlg.selected = 0;
+        dialogue_refresh(&update_dlg, &theme);
+    }
+    if (dialogue_active(&update_dlg)) {
+        lv_obj_update_layout(update_dlg.panel);
+        lv_obj_set_y(update_dlg.panel, (LV_VER_RES - lv_obj_get_height(update_dlg.panel)) / 2);
+    }
+}
+
+static void update_remember(const char *path, const char *tag) {
+    FILE *seen = fopen(path, "w");
+    if (seen) {
+        fprintf(seen, "%s\n", tag);
+        fclose(seen);
+    }
+}
+
+static void update_ready(void) {
+    update_remember("/run/sourapple-update-ready-offered", offered_update);
+    update_popup_state(UPDATE_READY, "Ready to install", "Restart to install the verified update.");
+}
+
+static void update_begin(void) {
+    update_popup_state(UPDATE_DOWNLOADING, "Updating…", "Downloading and verifying the update.");
+    update_task = fork();
+    if (update_task == 0) {
+        unsetenv("LD_PRELOAD");
+        execlp("python3", "python3", "/opt/sourapple/update.py", "queue", offered_update, (char *) NULL);
+        _exit(127);
+    }
+    if (update_task < 0) {
+        update_task = 0;
+        update_popup_state(UPDATE_ERROR, "Update failed", "Could not start the download. Try again.");
+    }
+}
+
 static void update_offer_tick(lv_timer_t *timer) {
     (void) timer;
     char tag[96], dismissed[96], summary[144] = "System fixes and usability improvements.";
+    if (update_task > 0) {
+        int result = 0;
+        const pid_t done = waitpid(update_task, &result, WNOHANG);
+        if (done == 0 || (done < 0 && errno == EINTR)) return;
+        update_task = 0;
+        if (status_read(update_queue_tag, tag, sizeof(tag)) && !strcmp(tag, offered_update)) {
+            update_ready();
+        } else {
+            update_popup_state(UPDATE_ERROR, "Update failed", "Check your Wi-Fi connection and try again.");
+        }
+        return;
+    }
     if (status_panel || msgbox_active || hold_call || home_dialogue() || progress_onscreen != -1) return;
+    if (status_read(update_queue_tag, tag, sizeof(tag))) {
+        if (status_read("/run/sourapple-update-ready-offered", dismissed, sizeof(dismissed)) && !strcmp(tag, dismissed)) return;
+        snprintf(offered_update, sizeof(offered_update), "%s", tag);
+        update_ready();
+        dialogue_open(&update_dlg, &theme);
+        return;
+    }
     FILE *notice = fopen("/run/sourapple-update-available", "r");
     if (!notice) return;
     const int available = fgets(tag, sizeof(tag), notice) != NULL;
@@ -821,16 +891,12 @@ static void update_offer_tick(lv_timer_t *timer) {
     if (!available) return;
     tag[strcspn(tag, "\r\n")] = '\0';
     if (status_read("/run/sourapple-update-offered", dismissed, sizeof(dismissed)) && !strcmp(tag, dismissed)) return;
-    FILE *seen = fopen("/run/sourapple-update-offered", "w");
-    if (!seen) return;
-    fprintf(seen, "%s\n", tag);
-    fclose(seen);
+    update_remember("/run/sourapple-update-offered", tag);
     snprintf(offered_update, sizeof(offered_update), "%s", tag);
     const char *version = strstr(tag, "-v");
     char title[120];
     snprintf(title, sizeof(title), "SourAppleOS %s", version ? version + 1 : tag);
-    lv_label_set_text(update_dlg.title_label, title);
-    dialogue_set_description(&update_dlg, summary);
+    update_popup_state(UPDATE_OFFER, title, summary);
     dialogue_open(&update_dlg, &theme);
 }
 
@@ -845,17 +911,21 @@ static void handle_a(void) {
     if (msgbox_active || hold_call) return;
 
     if (dialogue_active(&update_dlg)) {
-        const int accepted = update_dlg.selected == mux_confirm_yep;
-        dialogue_dismiss(&update_dlg);
-        if (accepted) {
-            FILE *request = fopen("/run/sourapple-update-start", "w");
-            if (request) {
-                fprintf(request, "%s\n", offered_update);
-                fclose(request);
+        if (update_phase == UPDATE_DOWNLOADING) return;
+        if (update_dlg.selected == 0) {
+            dialogue_dismiss(&update_dlg);
+        } else if (update_phase == UPDATE_READY) {
+            char tag[96];
+            if (status_read(update_queue_tag, tag, sizeof(tag)) && !strcmp(tag, offered_update)) {
+                dialogue_dismiss(&update_dlg);
+                load_mux("reboot");
+                safe_quit(0);
+                mux_input_stop();
+            } else {
+                update_popup_state(UPDATE_ERROR, "Update unavailable", "Check for updates again.");
             }
-            load_mux("sourapple-update-offer");
-            safe_quit(0);
-            mux_input_stop();
+        } else {
+            update_begin();
         }
         return;
     }
@@ -1034,6 +1104,7 @@ static void handle_b(void) {
     if (hold_call) return;
 
     if (dialogue_active(&update_dlg)) {
+        if (update_phase == UPDATE_DOWNLOADING) return;
         dialogue_mark_cancelled(&update_dlg);
         dialogue_dismiss(&update_dlg);
         return;
@@ -1773,7 +1844,7 @@ static void handle_up(void) {
     if (status_panel) { quick_select(-1); return; }
     if (msgbox_active) return;
     if (home_dialogue()) {
-        dialogue_handle_dpad(home_dialogue(), &theme, -1, 1);
+        dialogue_handle_dpad(home_dialogue(), &theme, -1, !dialogue_active(&update_dlg) || update_phase != UPDATE_DOWNLOADING);
         return;
     }
     if (!mugar_top_row()) {
@@ -1787,7 +1858,7 @@ static void handle_down(void) {
     if (status_panel) { quick_select(1); return; }
     if (msgbox_active) return;
     if (home_dialogue()) {
-        dialogue_handle_dpad(home_dialogue(), &theme, +1, 1);
+        dialogue_handle_dpad(home_dialogue(), &theme, +1, !dialogue_active(&update_dlg) || update_phase != UPDATE_DOWNLOADING);
         return;
     }
     if (mugar_top_row()) {
@@ -1800,7 +1871,7 @@ static void handle_left(void) {
     if (status_panel) { quick_apply(-1); return; }
     if (msgbox_active) return;
     if (home_dialogue()) {
-        dialogue_handle_dpad(home_dialogue(), &theme, -1, dialogue_active(&update_dlg));
+        dialogue_handle_dpad(home_dialogue(), &theme, -1, dialogue_active(&update_dlg) && update_phase != UPDATE_DOWNLOADING);
         return;
     }
     set_nav_input_dir(nav_dir_left);
@@ -1811,7 +1882,7 @@ static void handle_right(void) {
     if (status_panel) { quick_apply(1); return; }
     if (msgbox_active) return;
     if (home_dialogue()) {
-        dialogue_handle_dpad(home_dialogue(), &theme, +1, dialogue_active(&update_dlg));
+        dialogue_handle_dpad(home_dialogue(), &theme, +1, dialogue_active(&update_dlg) && update_phase != UPDATE_DOWNLOADING);
         return;
     }
     set_nav_input_dir(nav_dir_right);
@@ -1959,27 +2030,30 @@ int muxlaunch_main(void) {
 
     tour_dlg.safe_default = mux_confirm_yep;
 
-    const char *update_options[] = {"Update now", "Later"};
+    const char *update_options[] = {"Later", "Update now"};
     dialogue_init_choice(&update_dlg, &theme, ui_screen, "System update available", "A new SourAppleOS release is available.",
                          update_options, 2, lang.generic.select, "Later");
-    update_dlg.safe_default = mux_confirm_nah;
-    update_dlg.cancel_index = mux_confirm_nah;
-    lv_obj_set_width(update_dlg.panel, lv_pct(76));
+    update_dlg.safe_default = 0;
+    update_dlg.cancel_index = 0;
+    lv_obj_set_style_max_width(update_dlg.panel, 330, 0);
+    lv_obj_set_width(update_dlg.panel, 330);
     lv_obj_set_style_radius(update_dlg.panel, 24, 0);
     lv_obj_set_style_bg_color(update_dlg.panel, lv_color_hex(0x191C25), 0);
     lv_obj_set_style_bg_opa(update_dlg.panel, LV_OPA_COVER, 0);
     lv_obj_set_style_border_color(update_dlg.panel, lv_color_hex(0x3A4357), 0);
     lv_obj_set_style_border_opa(update_dlg.panel, LV_OPA_COVER, 0);
-    lv_obj_set_style_pad_hor(update_dlg.panel, 24, 0);
-    lv_obj_set_style_pad_ver(update_dlg.panel, 16, 0);
+    lv_obj_set_style_pad_hor(update_dlg.panel, 16, 0);
+    lv_obj_set_style_pad_ver(update_dlg.panel, 8, 0);
     lv_obj_set_style_border_width(update_dlg.title_label, 0, 0);
-    lv_obj_set_style_pad_bottom(update_dlg.title_label, 14, 0);
+    lv_obj_set_style_pad_bottom(update_dlg.title_label, 8, 0);
     lv_obj_set_style_text_color(update_dlg.title_label, lv_color_hex(0xECEFF6), 0);
     lv_obj_set_style_text_color(update_dlg.description_label, lv_color_hex(0xB7C1D6), 0);
+    /* The native controller buttons already convey the available actions. */
+    lv_obj_add_flag(lv_obj_get_child(update_dlg.panel, -1), LV_OBJ_FLAG_HIDDEN);
     for (int i = 0; i < 2; ++i) {
-        lv_obj_set_width(update_dlg.options[i], 176);
+        lv_obj_set_width(update_dlg.options[i], 132);
         lv_obj_set_style_radius(update_dlg.options[i], 13, 0);
-        lv_obj_set_style_pad_ver(update_dlg.options[i], 13, 0);
+        lv_obj_set_style_pad_ver(update_dlg.options[i], 9, 0);
     }
 
     adjust_wallpaper_element(ui_group, 0, wall_general);
@@ -2058,7 +2132,7 @@ int muxlaunch_main(void) {
     home_button_combo = 0;
     home_event_fd = open_home_events();
     lv_timer_t *home_input_timer = home_event_fd >= 0 ? lv_timer_create(poll_home_events, 20, NULL) : NULL;
-    lv_timer_t *update_offer_timer = lv_timer_create(update_offer_tick, 2000, NULL);
+    lv_timer_t *update_offer_timer = lv_timer_create(update_offer_tick, 650, NULL);
     mux_input_task(&input_opts);
 
     lv_timer_del(update_offer_timer);
