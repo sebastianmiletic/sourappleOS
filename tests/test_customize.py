@@ -115,7 +115,7 @@ class HomeCustomizeTests(unittest.TestCase):
         (self.home / "wallpapers" / name).touch()
         editor = self.editor()
         editor.popup = "Wallpaper"
-        editor.collection = editor.collections().index("Dharmx / Abstract")
+        editor.collection = editor.collections().index("Abstract")
         editor.handle_popup("start")
         self.assertEqual(editor.grouped_wallpapers()["Favourites"], [name])
         again = self.editor()
@@ -127,6 +127,15 @@ class HomeCustomizeTests(unittest.TestCase):
         again.handle_popup("back")
         self.assertTrue(again.folder_picker)
 
+    def test_imported_folder_names_merge_with_existing_categories(self):
+        files = ("wall-Cars-F40.png", "wall-Dharmx_cars-Skyline-1234abcd.png")
+        for name in files:
+            (self.home / "wallpapers" / name).touch()
+        editor = self.editor()
+        self.assertEqual(set(editor.grouped_wallpapers()["Cars"]), set(files))
+        self.assertFalse(any("Dharmx" in name for name in editor.collections()))
+        self.assertEqual(editor.wall_name(files[1]), "Skyline")
+
     def test_wallpaper_filter_preview_cancel_and_apply(self):
         for name in ("wall-JDM-Tokyo.png", "wall-Live-PSP-Glacier.png"):
             (self.home / "wallpapers" / name).touch()
@@ -135,7 +144,12 @@ class HomeCustomizeTests(unittest.TestCase):
         editor.collection = editor.collections().index("Live")
         self.assertEqual(editor.wall_choices(), ["wall-Live-PSP-Glacier.png"])
         editor.handle_popup("erase")
-        self.assertTrue(editor.full_preview)
+        self.assertEqual(editor.preview_mode, 1)
+        editor.handle_popup("erase")
+        self.assertEqual(editor.preview_mode, 2)
+        editor.handle_popup("erase")
+        self.assertEqual(editor.preview_mode, 0)
+        editor.handle_popup("erase")
         editor.handle_popup("back")
         self.assertEqual(editor.wall, "-")
         editor.handle_popup("next_tab")

@@ -799,7 +799,7 @@ def main():
             time.sleep(max(0, delay + interval - time.monotonic()))
             delay = time.monotonic()
     finally:
-        if mode in ("sharky", "youtube"):
+        if mode in ("sharky", "youtube", "customize"):
             app.close()
         if home_input.fd is not None:
             os.close(home_input.fd)

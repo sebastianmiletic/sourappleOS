@@ -62,10 +62,31 @@ destroy_texture = api(SDL, "SDL_DestroyTexture", None, P)
 texture_alpha = api(SDL, "SDL_SetTextureAlphaMod", I, P, B)
 query = api(SDL, "SDL_QueryTexture", I, P, P, P, C.POINTER(I), C.POINTER(I))
 load_image = api(IMG, "IMG_LoadTexture", P, P, S)
+load_surface = api(IMG, "IMG_Load", P, S)
+blit_scaled = api(SDL, "SDL_UpperBlitScaled", I, P, C.POINTER(Rect), P, C.POINTER(Rect))
+save_png = api(IMG, "IMG_SavePNG", I, P, S) if hasattr(IMG, "IMG_SavePNG") else None
 destroy_renderer = api(SDL, "SDL_DestroyRenderer", None, P)
 destroy_window = api(SDL, "SDL_DestroyWindow", None, P)
 close_font = api(TTF, "TTF_CloseFont", None, P)
 quit_sdl = api(SDL, "SDL_Quit", None)
+
+
+def make_wallpaper_preview(source, target):
+    """Decode to a small disk thumbnail using software surfaces only."""
+    if save_png is None:
+        return False
+    original = load_surface(os.fsencode(source))
+    if not original:
+        return False
+    small = surface_rgb(0, 240, 180, 32, 0xff0000, 0x00ff00, 0x0000ff, 0)
+    try:
+        if not small or blit_scaled(original, None, small, None) != 0:
+            return False
+        return save_png(small, os.fsencode(target)) == 0
+    finally:
+        if small:
+            free_surface(small)
+        free_surface(original)
 
 
 def read(path, fallback=""):
@@ -241,7 +262,7 @@ class Display:
         source = C.byref(Rect(0, 0, width, h)) if width < w else None
         copy(self.renderer, tex, source, C.byref(Rect(x, y, width, h)))
 
-    def image(self, path, x, y, width, height, *, angle=0, opacity=255):
+    def image(self, path, x, y, width, height, *, angle=0, opacity=255, cover=False):
         if path not in self.art:
             self.art[path] = load_image(self.renderer, os.fsencode(path))
             if len(self.art) > 24:
@@ -252,12 +273,19 @@ class Display:
         tex = self.art[path]
         if tex:
             bounds = C.byref(Rect(x, y, width, height))
+            source = None
+            if cover:
+                w, h = I(), I()
+                if query(tex, None, None, C.byref(w), C.byref(h)) == 0 and w.value > 0 and h.value > 0:
+                    cw = min(w.value, max(1, h.value * width // height))
+                    ch = min(h.value, max(1, w.value * height // width))
+                    source = C.byref(Rect((w.value - cw) // 2, (h.value - ch) // 2, cw, ch))
             if opacity != 255:
                 texture_alpha(tex, opacity)
             if angle:
-                copy_rotated(self.renderer, tex, None, bounds, angle, None, 0)
+                copy_rotated(self.renderer, tex, source, bounds, angle, None, 0)
             else:
-                copy(self.renderer, tex, None, bounds)
+                copy(self.renderer, tex, source, bounds)
             if opacity != 255:
                 texture_alpha(tex, 255)
 

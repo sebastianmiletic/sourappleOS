@@ -25,7 +25,7 @@ RETRY = 300
 POLL = 10
 STATUS = Path("/run/sourapple-update-status.json")
 NOTICE = Path("/run/sourapple-update-available")
-BASELINE = "rg35xx-pro-db2a3bd0-v1.2.4"
+BASELINE = "rg35xx-pro-db2a3bd0-v1.2.5"
 LIMIT = 256 * 1024 * 1024
 DEFAULT_SUMMARY = "System fixes and usability improvements."
 BOARD = "rg35xx-pro"
@@ -67,17 +67,40 @@ def supported():
     return f"BUILD_ID={BUILD}" in release and board == BOARD
 
 
-def fetch(url, target, limit=LIMIT):
-    result = subprocess.run([
+def fetch(url, target, limit=LIMIT, *, progress=None):
+    command = [
         "curl", "--disable", "--fail", "--silent", "--show-error", "--location",
         "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "5",
         "--connect-timeout", "10", "--max-time", "180", "--max-filesize", str(limit),
         "--output", str(target), url,
-    ], check=False)
-    if result.returncode:
-        raise OSError(f"GitHub request failed (curl {result.returncode})")
+    ]
+    if progress is None:
+        code = subprocess.run(command, check=False).returncode
+    else:
+        with subprocess.Popen(command) as process:
+            previous = -1
+            try:
+                while process.poll() is None:
+                    size = target.stat().st_size if target.exists() else 0
+                    if size != previous:
+                        progress(size)
+                        previous = size
+                    time.sleep(.25)
+                code = process.returncode
+                if code == 0:
+                    progress(target.stat().st_size)
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+    if code:
+        raise OSError(f"GitHub request failed (curl {code})")
     if target.stat().st_size > limit:
         raise ValueError("Update exceeds the download limit")
+
+
+def update_progress(tag, phase, received, total):
+    path = STATUS.with_name("sourapple-update-progress")
+    atomic_text(path, f"{tag}\n{phase} {max(0, min(received, total))} {total}\n")
 
 
 def read_version():
@@ -266,8 +289,13 @@ def queue(accepted_tag):
         report("downloading", tag=tag, size=size, summary=summary)
         stage = work / "queued"
         stage.mkdir()
-        for asset in (CHECKSUM, ARCHIVE):
-            fetch(f"{RELEASE}{tag}/{asset}", stage / asset, 4096 if asset == CHECKSUM else LIMIT)
+        update_progress(tag, "download", 0, size)
+        fetch(f"{RELEASE}{tag}/{CHECKSUM}", stage / CHECKSUM, 4096)
+        fetch(f"{RELEASE}{tag}/{ARCHIVE}", stage / ARCHIVE, LIMIT,
+              progress=lambda received: update_progress(tag, "download", received, size))
+        if (stage / ARCHIVE).stat().st_size != size:
+            raise ValueError("Update size does not match the release")
+        update_progress(tag, "verify", size, size)
         verify(stage / ARCHIVE, digest_from((stage / CHECKSUM).read_text()))
         # Reject unsafe archives before offering a restart.
         payload_files(stage / ARCHIVE, work / "validation")
@@ -278,6 +306,7 @@ def queue(accepted_tag):
             shutil.rmtree(queued)
         stage.rename(queued)
         report("queued", tag=tag, summary=summary)
+        update_progress(tag, "ready", size, size)
 
 
 def payload_files(payload, directory):

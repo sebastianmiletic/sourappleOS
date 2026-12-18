@@ -7,6 +7,8 @@ import re
 import subprocess
 import time
 from pathlib import Path
+from collections import deque
+from threading import Lock, Thread
 
 import display as gfx
 from home_pins import CORE, DEFAULT, VERSION, atomic, layout, order_values, records, tile_art, tile_label
@@ -52,11 +54,14 @@ class Customize:
         self.choice = 0
         self.collection = 0
         self.folder_picker = False
-        self.full_preview = False
+        self.preview_mode = 0
         self.pins = records()
         self.order = DEFAULT.copy()
         self.header = [group.copy() for group in DEFAULT_HEADER]
         self.header_custom = False
+        self._preview_lock = Lock()
+        self._preview_pending = deque()
+        self._preview_worker = None
         self.reload_wallpapers()
         self.wall = "-"
         self.style = self.font = self.font_size = 0
@@ -103,7 +108,7 @@ class Customize:
 
     def animating(self):
         return ((self.row == 1 and self.popup is None)
-                or (self.full_preview and self.wall_choices()[self.choice].startswith("wall-Live-")
+                or (self.preview_mode and self.wall_choices()[self.choice].startswith("wall-Live-")
                     and gfx.read("/opt/muos/config/settings/visual/reduce_motion", "0") != "1"))
 
     def save(self):
@@ -176,7 +181,7 @@ class Customize:
         atomic(HOME / "wallpaper-favourites.json", json.dumps(self.wall_favourites))
         self.choice = max(0, min(self.choice, len(self.wall_choices()) - 1))
         if not self.wall_choices():
-            self.full_preview = False
+            self.preview_mode = 0
 
     def grouped_wallpapers(self):
         key = (id(self.wallpapers), len(self.wallpapers), self.wallpapers[-1], tuple(self.wall_favourites))
@@ -195,7 +200,10 @@ class Customize:
             label = prefix.removeprefix("Dharmx_").replace("_", " ").title()
             imported.setdefault(label, []).append(wall)
         for label, choices in sorted(imported.items()):
-            groups[f"Dharmx / {label}"] = choices
+            existing = next((name for name in groups if name not in ("All", "Favourites") and name.casefold() == label.casefold()), label)
+            if existing in ("All", "Favourites"):
+                existing += " Collection"
+            groups.setdefault(existing, []).extend(choices)
         self._wall_group_key = key
         self._wall_groups = groups
         return groups
@@ -213,8 +221,68 @@ class Customize:
             return "Theme default"
         name = Path(wall).stem.removeprefix("wall-")
         if name.startswith("Dharmx_"):
-            name = name.rsplit("-", 1)[0]
+            name = name.split("-", 1)[-1].rsplit("-", 1)[0]
+            return name.replace("-", " ").replace("_", " ")
         return (name.split("-", 1)[-1] if grouped else name).replace("-", " ").replace("_", " ")
+
+    @staticmethod
+    def preview_path(wall):
+        source = HOME / "wallpapers" / wall
+        cached = HOME / ".wallpaper-previews" / wall
+        try:
+            if cached.is_file() and cached.stat().st_mtime_ns >= source.stat().st_mtime_ns:
+                return cached
+        except OSError:
+            pass
+        return source
+
+    def queue_previews(self):
+        if not hasattr(gfx, "make_wallpaper_preview"):
+            return
+        with self._preview_lock:
+            self._preview_pending = deque(w for w in self.wall_choices() if w != "-")
+            if self._preview_worker is None and self._preview_pending:
+                self._preview_worker = Thread(target=self.build_previews, daemon=True, name="wallpaper-previews")
+                self._preview_worker.start()
+
+    def build_previews(self):
+        cache = HOME / ".wallpaper-previews"
+        try:
+            cache.mkdir(exist_ok=True)
+        except OSError:
+            with self._preview_lock:
+                self._preview_worker = None
+            return
+        while True:
+            with self._preview_lock:
+                if not self._preview_pending:
+                    self._preview_worker = None
+                    return
+                wall = self._preview_pending.popleft()
+            source = HOME / "wallpapers" / wall
+            if self.preview_path(wall) != source:
+                continue
+            target = cache / wall
+            temporary = target.with_suffix(".pending")
+            try:
+                if gfx.make_wallpaper_preview(source, temporary):
+                    temporary.replace(target)
+            except OSError:
+                pass
+            finally:
+                temporary.unlink(missing_ok=True)
+            time.sleep(.012)
+
+    def stop_previews(self):
+        with self._preview_lock:
+            self._preview_pending.clear()
+
+    def close(self):
+        self.stop_previews()
+        with self._preview_lock:
+            worker = self._preview_worker
+        if worker is not None:
+            worker.join()
 
     def popup_entries(self):
         if self.popup == "Header":
@@ -261,12 +329,13 @@ class Customize:
         if self.popup == OPTIONS[0]:
             if self.folder_picker:
                 if key in ("up", "down", "left", "right"):
-                    delta = {"up": -1, "down": 1, "left": -8, "right": 8}[key]
+                    delta = {"up": -4, "down": 4, "left": -1, "right": 1}[key]
                     self.collection = (self.collection + delta) % len(self.collections())
                 elif key == "select":
                     self.folder_picker = False
                     self.choice = 0
                     self.message = ""
+                    self.queue_previews()
                 elif key == "back":
                     self.popup = None
                     self.folder_picker = False
@@ -274,8 +343,9 @@ class Customize:
                     self.import_wallpapers()
                     self.collection = min(self.collection, len(self.collections()) - 1)
                 return
-            if key == "back" and not self.full_preview:
+            if key == "back" and not self.preview_mode:
                 self.folder_picker = True
+                self.stop_previews()
                 self.message = ""
                 return
             if key == "start" and self.wall_choices():
@@ -288,12 +358,14 @@ class Customize:
             if key in ("prev_tab", "next_tab"):
                 self.collection = (self.collection + (-1 if key == "prev_tab" else 1)) % len(self.collections())
                 self.choice = 0
+                self.preview_mode = 0
+                self.queue_previews()
                 return
             if key == "erase" and self.wall_choices():
-                self.full_preview = not self.full_preview
+                self.preview_mode = (self.preview_mode + 1) % 3
                 return
-            if key == "back" and self.full_preview:
-                self.full_preview = False
+            if key == "back" and self.preview_mode:
+                self.preview_mode = 0
                 return
         entries = self.popup_entries()
         if not entries:
@@ -319,7 +391,8 @@ class Customize:
             return
         elif self.popup == OPTIONS[0]:
             self.wall = self.wall_choices()[self.choice]
-            self.full_preview = False
+            self.preview_mode = 0
+            self.stop_previews()
         elif self.popup == OPTIONS[1]:
             self.style = self.choice
         elif self.popup == OPTIONS[2]:
@@ -383,26 +456,29 @@ class Customize:
     def draw(self):
         screen = self.screen
         wallpaper = (self.wall_choices()[self.choice]
-                     if self.popup == OPTIONS[0] and not self.folder_picker and self.wall_choices() else self.wall)
+                     if self.popup == OPTIONS[0] and self.preview_mode and self.wall_choices() else self.wall)
         tint = tuple(bytes.fromhex(self.color))
         screen.box(0, 0, 640, 480, tint)
         if wallpaper != "-":
             screen.image(HOME / "wallpapers" / wallpaper, 0, 0, 640, 480)
             if wallpaper.startswith("wall-Live-"):
                 shift = 0
-                if self.full_preview and gfx.read("/opt/muos/config/settings/visual/reduce_motion", "0") != "1":
+                if self.preview_mode and gfx.read("/opt/muos/config/settings/visual/reduce_motion", "0") != "1":
                     shift = round(48 * math.sin(time.monotonic() * .46))
                 screen.image(HOME / "live" / wallpaper.removeprefix("wall-Live-"), -64 + shift, 160, 768, 126)
-        if self.full_preview:
+        if self.popup == OPTIONS[0] and self.preview_mode == 0:
+            self.draw_popup()
+            return
+        if self.preview_mode == 1:
             screen.rounded(18, 420, 604, 44, 10, (20, 24, 36))
             screen.text(self.wall_name(wallpaper, self.collection > 0), 31, 431, 17, max_width=350)
-            screen.text("A Choose   B Gallery", 606, 433, 15, align="right")
+            screen.text("A Choose   Y Home preview", 606, 433, 15, align="right")
             return
         for region, values in enumerate(self.header_values()):
             left = (14, 228, 443)[region]
-            if self.row == 0 and region == self.header_slot:
+            if self.preview_mode != 2 and self.row == 0 and region == self.header_slot:
                 screen.box(left, 5, 183, 42, (105, 192, 227), frame=True)
-            if not values and self.row == 0 and region == self.header_slot:
+            if not values and self.preview_mode != 2 and self.row == 0 and region == self.header_slot:
                 screen.text("Add items", left + 12, 12, 15)
             clock_formats = ("%I:%M %p", "%H:%M", "%d/%m %I:%M %p", "%d/%m %H:%M",
                              "%m/%d %I:%M %p", "%m/%d %H:%M")
@@ -441,10 +517,14 @@ class Customize:
                 root = HOME / "looks" / look if look else HOME
                 y = 240 - height // 2
                 screen.image(root / f"{art}{suffix}.png", x, y, width, height,
-                             angle=0 if self.popup == OPTIONS[1] else angle)
+                             angle=0 if self.preview_mode == 2 or self.popup == OPTIONS[1] else angle)
                 if look in ("icon-corner", "icon-center") and art in ("pin-game", "pin-app"):
                     screen.text(tile_label(item, self.pins), x + width // 2, y + height * 73 // 100,
                                 15 if offset else 19, align="center", max_width=width * 3 // 4)
+        if self.preview_mode == 2:
+            screen.rounded(427, 448, 195, 27, 9, (20, 24, 36))
+            screen.text("Y Gallery   A Choose", 612, 454, 14, align="right")
+            return
         settings = ("Theme default" if self.wall == "-" else Path(self.wall).stem.removeprefix("wall-").replace("-", " "),
                     STYLES[self.style], FONTS[self.font], FONT_SIZES[FONT_SIZE_VALUES.index(self.font_size)])
         for i, (name, value) in enumerate(zip(OPTIONS, settings)):
@@ -468,21 +548,26 @@ class Customize:
 
     def draw_popup(self):
         screen = self.screen
-        entries = self.popup_entries()
         if self.popup == OPTIONS[0] and self.folder_picker:
             groups = self.grouped_wallpapers()
             names = tuple(groups)
-            start = max(0, min(self.collection - 3, len(names) - 7))
+            start = (self.collection // 8) * 8
             screen.rounded(15, 53, 610, 374, 14, (20, 24, 36))
             screen.text("Wallpaper libraries", 31, 67, 23)
-            for row, name in enumerate(names[start:start + 7]):
-                y = 105 + row * 40
-                if start + row == self.collection:
-                    screen.rounded(31, y, 577, 36, 8, (51, 59, 78))
-                screen.text(name, 44, y + 7, 18, max_width=430)
-                screen.text(str(len(groups[name])), 590, y + 9, 15, (170, 181, 203), align="right")
+            for index, name in enumerate(names[start:start + 8], start):
+                row, col = divmod(index - start, 4)
+                x, y = 31 + col * 146, 100 + row * 145
+                focused = index == self.collection
+                screen.rounded(x, y, 136, 136, 9, (105, 129, 173) if focused else (34, 40, 55))
+                cover = next((wall for wall in groups[name] if wall != "-"), None)
+                if cover:
+                    screen.image(self.preview_path(cover), x + 4, y + 4, 128, 128, cover=True, opacity=175)
+                screen.rounded(x + 7, y + 53, 122, 31, 7, (26, 31, 43))
+                screen.text(name, x + 68, y + 59, 16, align="center", max_width=114)
+                screen.text(str(len(groups[name])), x + 121, y + 115, 13, align="right")
             screen.text("A Open   X Import   B Back", 31, 390, 15)
             return
+        entries = self.popup_entries()
         if self.popup == OPTIONS[0]:
             start = (self.choice // 6) * 6
             screen.rounded(15, 53, 610, 374, 14, (20, 24, 36))
@@ -497,7 +582,7 @@ class Customize:
                 screen.rounded(x, y, 187, 128, 9, (86, 104, 145) if chosen else (34, 40, 55))
                 wall = choices[i]
                 if wall != "-":
-                    screen.image(HOME / "wallpapers" / wall, x + 4, y + 4, 179, 98)
+                    screen.image(self.preview_path(wall), x + 4, y + 4, 179, 98, cover=True)
                     if wall.startswith("wall-Live-"):
                         screen.image(HOME / "live" / wall.removeprefix("wall-Live-"), x + 5, y + 36, 177, 27)
                 if wall in self.wall_favourites:

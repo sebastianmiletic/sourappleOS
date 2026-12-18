@@ -90,11 +90,13 @@ class UpdateTests(unittest.TestCase):
         self.archive_with()
         tag = 'rg35xx-pro-db2a3bd0-v1.3.0'
         digest = updater.hashlib.sha256(self.archive.read_bytes()).hexdigest()
-        def download(url, target, _limit):
+        def download(url, target, _limit, *, progress=None):
             if url.endswith('.sha256'):
                 target.write_text(digest)
             else:
                 shutil.copy2(self.archive, target)
+                if progress:
+                    progress(target.stat().st_size)
         with patch.object(updater, 'STATE', self.base / 'state'), \
              patch.object(updater, 'STATUS', self.base / 'status'), \
              patch.object(updater, 'NOTICE', self.base / 'notice'), \
@@ -105,6 +107,9 @@ class UpdateTests(unittest.TestCase):
             self.assertEqual((updater.STATE / 'queued' / 'tag').read_text(), tag)
             self.assertTrue((updater.STATE / 'queued' / updater.ARCHIVE).is_file())
             self.assertEqual(updater.json.loads((self.base / 'status').read_text())['state'], 'queued')
+            progress = (self.base / 'sourapple-update-progress').read_text().splitlines()
+            self.assertEqual(progress[0], tag)
+            self.assertEqual(progress[1], f'ready {self.archive.stat().st_size} {self.archive.stat().st_size}')
 
     def test_offline_does_not_contact_github(self):
         from unittest.mock import patch

@@ -11,6 +11,13 @@
 
 static mux_dialogue confirm_dlg;
 static mux_dialogue update_dlg;
+static struct theme_config update_theme;
+#define UPDATE_SEGMENTS 12
+static lv_obj_t *update_progress_row;
+static lv_obj_t *update_segments[UPDATE_SEGMENTS];
+static uint32_t update_accent = 0xA9BBDD;
+static uint32_t update_track = 0x414A60;
+
 static char offered_update[96];
 static pid_t update_task;
 static enum { UPDATE_OFFER, UPDATE_DOWNLOADING, UPDATE_READY, UPDATE_ERROR } update_phase;
@@ -25,6 +32,9 @@ static mux_dialogue *home_dialogue(void) {
     if (dialogue_active(&update_dlg)) return &update_dlg;
     if (dialogue_active(&confirm_dlg)) return &confirm_dlg;
     return NULL;
+}
+static struct theme_config *home_dialogue_theme(void) {
+    return dialogue_active(&update_dlg) ? &update_theme : &theme;
 }
 static uint32_t arc_hold_started = 0;
 static int arc_hold_fired = 0;
@@ -814,8 +824,43 @@ static void status_open(void) {
 
 }
 
+static void update_fill_progress(unsigned percent) {
+    for (unsigned i = 0; i < UPDATE_SEGMENTS; ++i) {
+        const int level = (int) (percent * UPDATE_SEGMENTS) - (int) (i * 100);
+        lv_obj_set_style_bg_color(update_segments[i], lv_color_hex(level > 0 ? update_accent : update_track), 0);
+        lv_obj_set_style_bg_opa(update_segments[i], level > 0 && level < 100 ? 100 + level * 155 / 100 : LV_OPA_COVER, 0);
+    }
+}
+
+static void update_read_progress(void) {
+    FILE *file = fopen("/run/sourapple-update-progress", "r");
+    if (!file) return;
+    char tag[96], phase[16];
+    unsigned long long received = 0, total = 0;
+    const int fields = fgets(tag, sizeof(tag), file) && fscanf(file, "%15s %llu %llu", phase, &received, &total) == 3;
+    fclose(file);
+    if (!fields) return;
+    tag[strcspn(tag, "\r\n")] = '\0';
+    if (strcmp(tag, offered_update) || !total || received > total) return;
+    const unsigned percent = (unsigned) (100 * received / total);
+    char title[48];
+    if (!strcmp(phase, "verify") || !strcmp(phase, "ready")) {
+        lv_label_set_text(update_dlg.title_label, "Verifying update…");
+    } else {
+        snprintf(title, sizeof(title), "Downloading %u%%", percent);
+        lv_label_set_text(update_dlg.title_label, title);
+    }
+    update_fill_progress(percent);
+}
+
 static void update_popup_state(int phase, const char *title, const char *description) {
     update_phase = phase;
+    if (phase == UPDATE_DOWNLOADING || phase == UPDATE_READY) {
+        lv_obj_clear_flag(update_progress_row, LV_OBJ_FLAG_HIDDEN);
+        update_fill_progress(phase == UPDATE_READY ? 100 : 0);
+    } else {
+        lv_obj_add_flag(update_progress_row, LV_OBJ_FLAG_HIDDEN);
+    }
     lv_label_set_text(update_dlg.title_label, title);
     dialogue_set_description(&update_dlg, description);
     lv_label_set_text(update_dlg.options[0], "Later");
@@ -825,7 +870,7 @@ static void update_popup_state(int phase, const char *title, const char *descrip
     } else {
         lv_obj_clear_flag(update_dlg.option_row, LV_OBJ_FLAG_HIDDEN);
         update_dlg.selected = 0;
-        dialogue_refresh(&update_dlg, &theme);
+        dialogue_refresh(&update_dlg, &update_theme);
     }
     if (dialogue_active(&update_dlg)) {
         lv_obj_update_layout(update_dlg.panel);
@@ -864,6 +909,7 @@ static void update_offer_tick(lv_timer_t *timer) {
     (void) timer;
     char tag[96], dismissed[96], summary[144] = "System fixes and usability improvements.";
     if (update_task > 0) {
+        update_read_progress();
         int result = 0;
         const pid_t done = waitpid(update_task, &result, WNOHANG);
         if (done == 0 || (done < 0 && errno == EINTR)) return;
@@ -880,7 +926,7 @@ static void update_offer_tick(lv_timer_t *timer) {
         if (status_read("/run/sourapple-update-ready-offered", dismissed, sizeof(dismissed)) && !strcmp(tag, dismissed)) return;
         snprintf(offered_update, sizeof(offered_update), "%s", tag);
         update_ready();
-        dialogue_open(&update_dlg, &theme);
+        dialogue_open(&update_dlg, &update_theme);
         return;
     }
     FILE *notice = fopen("/run/sourapple-update-available", "r");
@@ -897,7 +943,7 @@ static void update_offer_tick(lv_timer_t *timer) {
     char title[120];
     snprintf(title, sizeof(title), "SourAppleOS %s", version ? version + 1 : tag);
     update_popup_state(UPDATE_OFFER, title, summary);
-    dialogue_open(&update_dlg, &theme);
+    dialogue_open(&update_dlg, &update_theme);
 }
 
 static void handle_a(void) {
@@ -1771,6 +1817,62 @@ static void home_wave_set(void) {
     lv_anim_start(&pan);
 }
 
+static uint32_t mix_color(uint32_t a, uint32_t b, unsigned weight) {
+    uint32_t result = 0;
+    for (unsigned shift = 0; shift <= 16; shift += 8) {
+        const unsigned first = (a >> shift) & 255, second = (b >> shift) & 255;
+        result |= ((first * (100 - weight) + second * weight) / 100) << shift;
+    }
+    return result;
+}
+
+static uint32_t wallpaper_color(void) {
+    const uint32_t fallback = home_matte;
+    if (!home_wall[0]) return fallback;
+    char path[MAX_BUFFER_SIZE];
+    snprintf(path, sizeof(path), "%s/home-slide/wallpapers/%s", theme_base, home_wall);
+    SDL_Surface *image = IMG_Load(path);
+    if (!image) return fallback;
+    SDL_Surface *rgba = SDL_ConvertSurfaceFormat(image, SDL_PIXELFORMAT_RGBA32, 0);
+    SDL_FreeSurface(image);
+    if (!rgba) return fallback;
+    unsigned bins[512] = {0};
+    if (SDL_LockSurface(rgba) != 0) { SDL_FreeSurface(rgba); return fallback; }
+    for (int y = 0; y < rgba->h; y += 12) {
+        const uint8_t *row = (const uint8_t *) rgba->pixels + y * rgba->pitch;
+        for (int x = 0; x < rgba->w; x += 12) {
+            const uint8_t *p = row + x * 4;
+            if (p[3] < 128) continue;
+            const unsigned key = ((p[0] >> 5) << 6) | ((p[1] >> 5) << 3) | (p[2] >> 5);
+            bins[key]++;
+        }
+    }
+    SDL_UnlockSurface(rgba);
+    SDL_FreeSurface(rgba);
+    unsigned winner = 0;
+    for (unsigned i = 1; i < A_SIZE(bins); ++i) if (bins[i] > bins[winner]) winner = i;
+    if (!bins[winner]) return fallback;
+    return ((((winner >> 6) & 7) * 32 + 16) << 16) | ((((winner >> 3) & 7) * 32 + 16) << 8) | ((winner & 7) * 32 + 16);
+}
+
+static void update_wallpaper_palette(void) {
+    const uint32_t main = wallpaper_color();
+    update_theme = theme;
+    update_theme.dialogue.background = mix_color(0x151922, main, 24);
+    update_theme.dialogue.border = mix_color(0x404856, main, 45);
+    update_theme.dialogue.content = mix_color(0xEDF0F8, main, 15);
+    update_theme.dialogue.selection = mix_color(0xCDD8EB, main, 42);
+    update_theme.dialogue.selection_alpha = LV_OPA_COVER;
+    update_theme.dialogue.option = 0x11151C;
+    update_accent = update_theme.dialogue.selection;
+    update_track = mix_color(update_theme.dialogue.background, update_accent, 24);
+    update_dlg.theme = &update_theme;
+    lv_obj_set_style_bg_color(update_dlg.panel, lv_color_hex(update_theme.dialogue.background), 0);
+    lv_obj_set_style_border_color(update_dlg.panel, lv_color_hex(update_theme.dialogue.border), 0);
+    lv_obj_set_style_text_color(update_dlg.description_label, lv_color_hex(update_theme.dialogue.content), 0);
+    update_fill_progress(0);
+}
+
 static void home_wallpaper_set(void) {
     char path[MAX_BUFFER_SIZE];
     if (home_wall[0]) {
@@ -1844,7 +1946,7 @@ static void handle_up(void) {
     if (status_panel) { quick_select(-1); return; }
     if (msgbox_active) return;
     if (home_dialogue()) {
-        dialogue_handle_dpad(home_dialogue(), &theme, -1, !dialogue_active(&update_dlg) || update_phase != UPDATE_DOWNLOADING);
+        dialogue_handle_dpad(home_dialogue(), home_dialogue_theme(), -1, !dialogue_active(&update_dlg) || update_phase != UPDATE_DOWNLOADING);
         return;
     }
     if (!mugar_top_row()) {
@@ -1858,7 +1960,7 @@ static void handle_down(void) {
     if (status_panel) { quick_select(1); return; }
     if (msgbox_active) return;
     if (home_dialogue()) {
-        dialogue_handle_dpad(home_dialogue(), &theme, +1, !dialogue_active(&update_dlg) || update_phase != UPDATE_DOWNLOADING);
+        dialogue_handle_dpad(home_dialogue(), home_dialogue_theme(), +1, !dialogue_active(&update_dlg) || update_phase != UPDATE_DOWNLOADING);
         return;
     }
     if (mugar_top_row()) {
@@ -1871,7 +1973,7 @@ static void handle_left(void) {
     if (status_panel) { quick_apply(-1); return; }
     if (msgbox_active) return;
     if (home_dialogue()) {
-        dialogue_handle_dpad(home_dialogue(), &theme, -1, dialogue_active(&update_dlg) && update_phase != UPDATE_DOWNLOADING);
+        dialogue_handle_dpad(home_dialogue(), home_dialogue_theme(), -1, dialogue_active(&update_dlg) && update_phase != UPDATE_DOWNLOADING);
         return;
     }
     set_nav_input_dir(nav_dir_left);
@@ -1882,7 +1984,7 @@ static void handle_right(void) {
     if (status_panel) { quick_apply(1); return; }
     if (msgbox_active) return;
     if (home_dialogue()) {
-        dialogue_handle_dpad(home_dialogue(), &theme, +1, dialogue_active(&update_dlg) && update_phase != UPDATE_DOWNLOADING);
+        dialogue_handle_dpad(home_dialogue(), home_dialogue_theme(), +1, dialogue_active(&update_dlg) && update_phase != UPDATE_DOWNLOADING);
         return;
     }
     set_nav_input_dir(nav_dir_right);
@@ -2050,6 +2152,21 @@ int muxlaunch_main(void) {
     lv_obj_set_style_text_color(update_dlg.description_label, lv_color_hex(0xB7C1D6), 0);
     /* The native controller buttons already convey the available actions. */
     lv_obj_add_flag(lv_obj_get_child(update_dlg.panel, -1), LV_OBJ_FLAG_HIDDEN);
+    update_progress_row = lv_obj_create(update_dlg.panel);
+    lv_obj_remove_style_all(update_progress_row);
+    lv_obj_set_size(update_progress_row, LV_PCT(100), 12);
+    lv_obj_clear_flag(update_progress_row, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_flex_flow(update_progress_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(update_progress_row, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_move_to_index(update_progress_row, (int32_t) lv_obj_get_index(update_dlg.option_row));
+    for (int i = 0; i < UPDATE_SEGMENTS; ++i) {
+        update_segments[i] = lv_obj_create(update_progress_row);
+        lv_obj_remove_style_all(update_segments[i]);
+        lv_obj_set_size(update_segments[i], 19, 7);
+        lv_obj_set_style_radius(update_segments[i], 3, 0);
+        lv_obj_set_style_bg_opa(update_segments[i], LV_OPA_COVER, 0);
+    }
+    lv_obj_add_flag(update_progress_row, LV_OBJ_FLAG_HIDDEN);
     for (int i = 0; i < 2; ++i) {
         lv_obj_set_width(update_dlg.options[i], 132);
         lv_obj_set_style_radius(update_dlg.options[i], 13, 0);
@@ -2058,6 +2175,7 @@ int muxlaunch_main(void) {
 
     adjust_wallpaper_element(ui_group, 0, wall_general);
     home_read_layout();
+    update_wallpaper_palette();
     home_apply_header();
     home_wallpaper_set();
     home_wallpaper_footer();
